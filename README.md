@@ -40,4 +40,4 @@ Jarvis is open source under the **GNU GPL v3** (see [LICENSE](LICENSE)). All of 
 
 ## Credits
 
-Jarvis started from Mark XXXV by FatihMakes (CC BY-NC 4.0). The other projects he uses, and their licences, are in [CREDITS.md](CREDITS.md).
+The projects Jarvis uses, and their licences, are in [CREDITS.md](CREDITS.md).
