@@ -1,0 +1,288 @@
+[
+ {
+  "id": "v5.3.1",
+  "date": "December 7, 2026",
+  "title": "Just say Jarvis",
+  "intro": "",
+  "sections": [
+   {
+    "head": "New wake word",
+    "body": "You can just say \"Jarvis\" now instead of \"hey Jarvis\". He hears it a lot better. Want the old one back? Settings, Developer mode, turn off New wake word."
+   },
+   {
+    "head": "Fewer random wake ups",
+    "body": "He uses the shared check that learns what isn't \"Jarvis\", even if you said no to helping. Nothing gets sent from your PC for that, it just downloads it."
+   },
+   {
+    "head": "Mommy and Anime girl voices fixed",
+    "body": "They were coming out as a plain Microsoft voice. Turn the voice off and on once and he grabs the real one (about 350 MB, one time)."
+   }
+  ]
+ },
+ {
+  "id": "v5.3",
+  "date": "December 7, 2026",
+  "title": "Deep think and Code mode",
+  "intro": "",
+  "sections": [
+   {
+    "head": "Deep think",
+    "body": "Hit the brain next to Send and he'll actually sit and think on the hard stuff."
+   },
+   {
+    "head": "Code mode",
+    "body": "Hit </> and he turns into a coding buddy. Tell him your project and he remembers it next time, and it gets its own chat so your normal one stays clean."
+   },
+   {
+    "head": "Tools",
+    "body": "New ^ button by the typing box. Schedule stuff, Google Docs, Roblox Studio, and he can split big jobs between helpers."
+   },
+   {
+    "head": "Better chat controls",
+    "body": "There's a mic in the typing box now that types while you talk, and files and changes show up right in the chat."
+   },
+   {
+    "head": "Live camera mode",
+    "body": "Say \"watch me\" and he can see you through your webcam, live."
+   },
+   {
+    "head": "More natural sounding",
+    "body": "Times, money and emoji come out right, he takes little breaths between sentences, and he quiets down when you talk over him."
+   },
+   {
+    "head": "Can now see tabs",
+    "body": "\"Close TikTok\", \"switch to my Gmail tab\", \"what tabs do I have open?\" all work now. You don't even need the extension."
+   },
+   {
+    "head": "Opens more of Windows",
+    "body": "Around 100 settings pages, folders and built-in stuff open straight away."
+   },
+   {
+    "head": "Can actually follow steps now",
+    "body": "Ask for a few things in one go and he'll do every one, in order. No more skipping."
+   },
+   {
+    "head": "Context improved by a mile",
+    "body": "\"Play that second song you played\" just works now. He remembers what he just did."
+   },
+   {
+    "head": "A proper first start",
+    "body": "New installs pick his voice, his look and what he's allowed to do before anything else."
+   },
+   {
+    "head": "The Classic look finally got an update 👀",
+    "body": "It's got everything Graphite has now, plus a little glow up."
+   },
+   {
+    "head": "Immersive pop ups",
+    "body": "Alarms, reminders, lists, weather and timers get their own little cards at the top of your screen. And when he asks you something, just hit Yes, No or the mic."
+   },
+   {
+    "head": "Bug fixes",
+    "body": "No more \"I hit a snag\" loop, memory survives if your PC shuts off, less CPU while he's listening, PC games don't open the Roblox game with the same name anymore, and clicking the tray icon brings him to the front even over full-screen games."
+   }
+  ],
+  "sub": "Jarvis 5.3"
+ },
+ {
+  "id": "v5.2",
+  "date": "December 2, 2026",
+  "title": "Keyless mode overhauled",
+  "intro": "",
+  "sections": [
+   {
+    "head": "Keyless mode, overhauled",
+    "body": "Jarvis does way more without an AI key!"
+   },
+   {
+    "head": "Keeps up with you",
+    "body": "Jarvis knows what you're in the middle of, so \"do it\" and \"that one\" just work."
+   },
+   {
+    "head": "Why did you do that?",
+    "body": "Jarvis tells you which memory made him do something, and you can delete it."
+   },
+   {
+    "head": "A memory that understands you",
+    "body": "Jarvis notices when your tastes change."
+   },
+   {
+    "head": "Krillion skills",
+    "body": "Jarvis knows how to play Krillion!"
+   },
+   {
+    "head": "Quality of life",
+    "body": "Incognito mode. Your words show live while you talk. Minimal talking mode is actually short now."
+   },
+   {
+    "head": "Bug fixes",
+    "body": "Easy interrupt ignores coughs and background noise. Updates download from GitHub properly."
+   }
+  ],
+  "sub": "Jarvis 5.2"
+ },
+ {
+  "id": "v5.1",
+  "date": "November 30, 2026",
+  "title": "Jarvis 5.1",
+  "intro": "",
+  "sections": [
+   {
+    "head": "Everyday commands",
+    "body": "Alarms, named timers, a stopwatch, lists, maths, unit conversions, dates and the weather now work instantly, even in Keyless mode, with small cards on screen."
+   },
+   {
+    "head": "Quieter when you're busy",
+    "body": "Jarvis no longer opens the mic for his own questions. A small Yes / No bar shows instead. On a call or in a game, he holds off speaking up on his own."
+   },
+   {
+    "head": "Quality of life",
+    "body": "Say \"undo that\" to reverse what Jarvis just did. The typing bar remembers your message for 30 seconds. New installs start with a few useful basics in memory."
+   },
+   {
+    "head": "Bug fixes",
+    "body": "Clearer replies in Keyless mode, a heads-up when the connection is slow, and \"start a reminder\" is no longer heard as \"restart\"."
+   }
+  ]
+ },
+ {
+  "id": "v5.0",
+  "date": "November 25, 2026",
+  "title": "Full Release",
+  "intro": "Jarvis is officially out. Thanks for being here.",
+  "sections": [],
+  "sub": "Jarvis 5.0"
+ },
+ {
+  "id": "v4.16",
+  "date": "November 24, 2026",
+  "title": "Jarvis 4.16",
+  "intro": "",
+  "sections": [
+   {
+    "head": "Keyless mode",
+    "body": "If your AI key stops working, Jarvis offers to switch to Keyless mode so the basics keep working. Setting up without a key? Pick \"No key? Continue in Keyless mode\"."
+   },
+   {
+    "head": "Slow moments",
+    "body": "When the AI is running slow, a small note on screen tells you. While you're in a game it comes as a notification instead."
+   },
+   {
+    "head": "Setup",
+    "body": "The setup window has a cleaner look. Setup also works now on PCs where some network tools used to stop it."
+   },
+   {
+    "head": "Fixes",
+    "body": "Wake word clips save properly again. Updated terms of use. The What's New card now waits until Jarvis restarts."
+   }
+  ]
+ },
+ {
+  "id": "v4.15",
+  "date": "November 24, 2026",
+  "title": "Jarvis 4.15",
+  "intro": "",
+  "sections": [
+   {
+    "head": "Mommy",
+    "body": "Mommy is warmer now. She's glad when someone comes back, says she's proud of them after a long session, asks how their day went, and gets softer and gentler late at night. She also no longer calls anyone \"kid\"."
+   }
+  ]
+ },
+ {
+  "id": "v4.14",
+  "date": "November 23, 2026",
+  "title": "Jarvis 4.14",
+  "intro": "",
+  "sections": [
+   {
+    "head": "Mommy",
+    "body": "A new attitude in Settings > Experimental mode: Mommy, cool, calm and unbothered, with her own soft voice. Developer note: \"I got bored, ok?\""
+   },
+   {
+    "head": "Games",
+    "body": "When controlling the screen, Jarvis can hold keys down instead of only tapping them, so driving and walking in games work: holding W to drive, W and A to turn, S to brake. Esc or \"stop\" lets go at once."
+   },
+   {
+    "head": "Orb colours",
+    "body": "The pop-up orb now turns the listening colour whenever it appears because someone might be talking to Jarvis, and it starts in the right colour instead of fading over from the last one."
+   },
+   {
+    "head": "Japanese voice",
+    "body": "With Attempt English off, the Japanese voice now speaks natural Japanese: each line is put into Japanese before she says it, while the chat stays in English. Attempt English works as before."
+   },
+   {
+    "head": "Smoother Japanese voice",
+    "body": "The Japanese voice is now made in a separate background process, so the window, the orb and menus no longer stutter just before or while she speaks."
+   },
+   {
+    "head": "Help Jarvis hear everyone (optional)",
+    "body": "A one-time question asks whether to share wake word learning. If turned on, Jarvis keeps a few seconds of sound only when he gets his name wrong, learns from it on this PC, and shares only the numbers it learned (about 1 KB, never audio). Everyone who turns it on helps his hearing get better for all. It can be turned off any time in Settings > Talking."
+   },
+   {
+    "head": "Safer updates",
+    "body": "Every update now carries the developer's signature inside it, and Jarvis installs nothing without it, however the update arrived."
+   },
+   {
+    "head": "Bug fixes",
+    "body": "In 4.13.1, Jarvis didn't check for updates on his own and bug reports and feature requests weren't sent; both work again. The Claude app features are hidden again."
+   }
+  ]
+ },
+ {
+  "id": "v4.13.1",
+  "date": "November 23, 2026",
+  "title": "Jarvis 4.13.1",
+  "intro": "",
+  "sections": [
+   {
+    "head": "Hold to talk",
+    "body": "Hold Right Alt, speak, and let go when done. A quick tap still works the old way. Settings has a new Keybinds section for picking the talk and type keys (or a mouse side button), and turning hold to talk off. The keys can be changed by voice too: \"make F9 my talk key\"."
+   },
+   {
+    "head": "Tour",
+    "body": "New installs get a short guided tour, with a Skip button before and during it. Start it again any time from Settings (Show me around) or by saying \"show me around\"."
+   },
+   {
+    "head": "Quieter on calls",
+    "body": "When another app is using the microphone (a Discord, Zoom or Teams call), Jarvis speaks more quietly until the call ends."
+   },
+   {
+    "head": "Clipboard and scheduling",
+    "body": "Jarvis can copy text to the clipboard, such as an ID he reads off the screen. Requests with a time, like \"at 5:30 press Send in Discord\", are scheduled instead of done right away."
+   },
+   {
+    "head": "Settings and window",
+    "body": "Settings are in a new order, everyday ones first. Phone and Discord settings only show once they're set up. The window keeps its rounded corners, pictures and videos attached to a message show as small previews, and the Learned list shows the newest things Jarvis has picked up."
+   },
+   {
+    "head": "Voice",
+    "body": "Settings > Accounts & voice has a Voice choice: the usual voice or a deeper one (Kokoro deep). The deeper voice downloads the first time it's picked."
+   },
+   {
+    "head": "Bug fixes",
+    "body": "Fixes for queueing songs, reminders (\"tomorrow at 3\" means 3 pm), cancelling tasks, new school assignments, and messages sent while Jarvis is talking on his own. Setup repairs a missing part instead of stopping, and says why if it can't finish. A follow-up to a timed request keeps its time, and after being cut off Jarvis knows what he had already done."
+   }
+  ]
+ },
+ {
+  "id": "v4.12",
+  "date": "November 23, 2026",
+  "title": "Jarvis 4.12",
+  "intro": "",
+  "sections": [
+   {
+    "head": "First public release",
+    "body": "Jarvis is now free and open source under the GPL v3 licence."
+   },
+   {
+    "head": "Microphone setting",
+    "body": "Settings > Talking has a Microphone list for choosing which input device Jarvis listens on."
+   },
+   {
+    "head": "Bug fixes",
+    "body": "Fixes for the music queue, reminders, background tasks and the window's corners."
+   }
+  ]
+ }
+]

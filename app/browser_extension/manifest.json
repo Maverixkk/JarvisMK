@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Jarvis",
+  "version": "1.1",
+  "description": "Lets Jarvis read and control your tabs and videos, watch pages for you, and learn from your comments. Talks only to Jarvis on this PC.",
+  "permissions": ["tabs", "scripting", "storage", "alarms", "history", "idle"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["https://www.youtube.com/*", "https://www.reddit.com/*", "https://old.reddit.com/*",
+                "https://x.com/*", "https://twitter.com/*"],
+    "js": ["comments.js"],
+    "run_at": "document_idle"
+  }],
+  "action": { "default_popup": "popup.html", "default_title": "Jarvis" },
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" }
+}
