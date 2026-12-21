@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --bg:#161615; --surf:#1f1f1d; --line:#2e2e2b; --text:#e9e7e2; --dim:#a3a098; --faint:#6f6d67;
+          --acc:#6a98d6; --red:#e0675c; }
+  * { box-sizing:border-box; }
+  body { margin:0; width:280px; background:var(--bg); color:var(--text); font:13px "Segoe UI", system-ui, sans-serif; }
+  header { padding:14px 16px 10px; border-bottom:2px solid var(--line); }
+  header.on { border-bottom-color:var(--acc); }
+  header.bad { border-bottom-color:var(--red); }
+  h1 { margin:0; font-size:15px; font-weight:600; }
+  #state { margin-top:3px; color:var(--dim); font-size:12px; }
+  section { padding:12px 16px; border-bottom:1px solid var(--line); }
+  section:last-child { border-bottom:0; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:4px;
+           padding:3px 10px; font:inherit; cursor:pointer; min-width:44px; }
+  button:hover { background:var(--surf); }
+  button.off { color:var(--faint); }
+  .small { color:var(--faint); font-size:12px; margin-top:6px; }
+  #last { color:var(--dim); font-size:12px; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+</style>
+</head>
+<body>
+  <header id="head"><h1>Jarvis</h1><div id="state">Checking…</div></header>
+  <section>
+    <div class="row"><span>Learn from my comments</span><button id="learn">On</button></div>
+    <div class="small" id="seen">No comments yet</div>
+    <div id="last"></div>
+  </section>
+  <section>
+    <div class="small" style="margin-top:0">Delete history and he forgets it too.</div>
+  </section>
+  <script src="popup.js"></script>
+</body>
+</html>
