@@ -22,7 +22,8 @@ _PICTURES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
 def desktop_dir() -> Path:
-    return Path.home().joinpath("Desktop")
+    from actions.winutil import folder
+    return folder("desktop")
 
 
 def _loose_files():
@@ -53,7 +54,8 @@ def set_wallpaper(image: str) -> str:
             except ImportError:
                 pass
         import ctypes
-        ctypes.windll.user32.SystemParametersInfoW(20, 0, str(use), 3)
+        if not ctypes.windll.user32.SystemParametersInfoW(20, 0, str(use), 3):
+            return "Windows didn't take that picture, so the wallpaper is the same."
         return f"Wallpaper set: {pic.name}"
     except Exception as e:
         return f"I couldn't change the wallpaper: {e}"
@@ -62,16 +64,17 @@ def set_wallpaper(image: str) -> str:
 def set_wallpaper_from_url(url: str) -> str:
     try:
         import requests
-        ext = Path(url.split("?")[0]).suffix.lower() or ".jpg"
-        fd, tmp = tempfile.mkstemp(suffix=ext if ext in _PICTURES else ".jpg")
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(requests.get(url, timeout=20).content)
-        said = set_wallpaper(tmp)
+        import io
+        from PIL import Image
+        got = requests.get(url, timeout=20)
+        got.raise_for_status()
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        return said
+            pic = Image.open(io.BytesIO(got.content)).convert("RGB")
+        except Exception:
+            return "That link isn't a picture, so I left the wallpaper alone. I need the picture's own link."
+        keep = Path(__file__).resolve().parent.parent / "config" / "wallpaper.jpg"
+        pic.save(keep, "JPEG", quality=95)
+        return set_wallpaper(str(keep))
     except Exception as e:
         return f"I couldn't download that picture: {e}"
 

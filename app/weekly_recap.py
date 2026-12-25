@@ -160,6 +160,14 @@ def _send() -> bool:
     return _send_card()
 
 
+def _phone_on() -> bool:
+    try:
+        import phone_link
+        return bool(phone_link.configured())
+    except Exception:
+        return False
+
+
 def _loop():
     while True:
         try:
@@ -171,6 +179,9 @@ def _loop():
             if now.weekday() == 6 and now.hour >= 18 and last != now.date().isoformat():
                 if _send():
                     print("[Recap] 📬 sent your weekly recap")
+                elif _phone_on():
+                    time.sleep(600)
+                    continue
                 try:
                     STATE.write_text(json.dumps({"last": now.date().isoformat()}), encoding="utf-8")
                 except Exception:

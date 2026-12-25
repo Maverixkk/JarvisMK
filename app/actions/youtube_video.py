@@ -14,7 +14,7 @@ _ID = r"[A-Za-z0-9_-]{11}"
 _CAPTION_LANGS = ["en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "ru", "ar", "tr"]
 
 
-def _open(url: str):
+def _open(url: str) -> bool:
     try:
         if sys.platform == "win32":
             import browsers
@@ -23,8 +23,10 @@ def _open(url: str):
             subprocess.Popen(["open", url])
         else:
             subprocess.Popen(["xdg-open", url])
+        return True
     except Exception as e:
         print(f"[YouTube] couldn't open the browser ({e})")
+        return False
 
 
 def _search_page(query: str) -> str:
@@ -85,18 +87,27 @@ def _play(p: dict, player=None, speak=None) -> str:
     if hit:
         link, title, channel = hit
         print(f"[YouTube] playing {link} ({title})")
-        _open(link)
+        if not _open(link):
+            return f"I found {title}, but your browser wouldn't open: {link}"
         return f"Playing on YouTube: {title}" + (f" by {channel}" if channel else "") + "."
     link = _best_from_results_page(query)
     if link:
         print(f"[YouTube] playing {link}")
-        _open(link)
+        if not _open(link):
+            return f"I found a video, but your browser wouldn't open: {link}"
         return f"Playing the top YouTube result for '{query}' (couldn't read its title)."
-    _open(_search_page(query))
+    if not _open(_search_page(query)):
+        return "I couldn't find that video, and your browser wouldn't open, sir."
     return f"I couldn't pick a video, so YouTube's results for '{query}' are open."
 
 
 def _ask_link(question: str) -> str:
+    try:
+        import phone_guard
+        if phone_guard.in_phone_request():
+            return ""
+    except Exception:
+        pass
     try:
         import tkinter as tk
         from tkinter import simpledialog
@@ -139,7 +150,8 @@ def _captions(vid: str) -> str:
 
 
 def _to_desktop(text: str, link: str) -> Path:
-    desk = Path.home() / "Desktop"
+    from actions.winutil import folder
+    desk = folder("desktop")
     desk.mkdir(parents=True, exist_ok=True)
     out = desk / f"youtube_summary_{datetime.now():%Y%m%d_%H%M%S}.txt"
     out.write_text(f"YouTube summary\n\nVideo: {link}\nMade:  {datetime.now():%Y-%m-%d %H:%M}\n\n{text}",
@@ -163,7 +175,7 @@ def _summarize(p: dict, player=None, speak=None) -> str:
         return "I can't read YouTube captions on this PC: the youtube-transcript-api package is missing."
     link = str(p.get("url") or "").strip() or _ask_link("Please paste the YouTube video URL:")
     if not link:
-        return "No link, so no summary, sir."
+        return "I need the video's link to sum it up, sir."
     if not re.search(r"youtube\.com|youtu\.be", link):
         return "That isn't a YouTube link, sir."
     vid = _video_id(link)
@@ -233,30 +245,9 @@ def _info(p: dict, player=None, speak=None) -> str:
 
 
 def _trending(p: dict, player=None, speak=None) -> str:
-    region = str(p.get("region") or "US").strip().upper()
-    if player:
-        player.write_log(f"[YouTube] Trending in {region}")
-    try:
-        html = _get(f"https://www.youtube.com/feed/trending?gl={region}", 12)
-    except Exception as e:
-        print(f"[YouTube] couldn't read trending ({e})")
-        html = ""
-    titles = re.findall(r'"title":\{"runs":\[\{"text":"([^"]+)"\}\]', html)
-    owners = re.findall(r'"ownerText":\{"runs":\[\{"text":"([^"]+)"', html)
-    top, seen = [], set()
-    for i, t in enumerate(titles):
-        if len(t) < 5 or t in seen:
-            continue
-        seen.add(t)
-        top.append((t, owners[i] if i < len(owners) else "Unknown"))
-        if len(top) == 8:
-            break
-    if not top:
-        return f"I couldn't get what's trending in {region}, sir."
-    if speak:
-        speak("Here are the top trending videos, sir. " +
-              ". ".join(f"Number {n}: {t} by {c}" for n, (t, c) in enumerate(top[:3], 1)))
-    return "\n".join([f"Top trending videos in {region}:"] + [f"{n}. {t} — {c}" for n, (t, c) in enumerate(top, 1)])
+    where = str(p.get("region") or "").strip().upper()
+    return ("YouTube closed its Trending page, so there's no list to read. Use web_search now for the popular YouTube "
+            "videos this week" + (f" in {where}" if where else "") + " and tell them those.")
 
 
 _DO = {"play": _play, "summarize": _summarize, "get_info": _info, "trending": _trending}

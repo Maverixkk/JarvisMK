@@ -12,6 +12,8 @@ from PyQt6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRadialGradient
 from PyQt6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon, QVBoxLayout, QWidget
 
+import holiday
+
 BASE_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 CONFIG_DIR = BASE_DIR / "config"
 API_FILE = CONFIG_DIR / "api_keys.json"
@@ -251,6 +253,8 @@ class ReactorDot(QWidget):
     def _tick(self):
         self._alpha += (self._target - self._alpha) * 0.18
         want = self.COLORS.get(self.state, self.COLORS["RECORDING"])
+        if holiday.orb(self.state):
+            want = holiday.GREEN
         self._col = [c + (w - c) * 0.15 for c, w in zip(self._col, want)]
         try:
             import voice_io
@@ -280,8 +284,10 @@ class ReactorDot(QWidget):
         p.translate(-c)
         st = self.state
 
-        def col(alpha):
-            return QColor(r, g, b, max(0, min(255, int(alpha * a))))
+        xmas = holiday.orb(st)
+
+        def col(alpha, i=0):
+            return QColor(*(holiday.RED if xmas and i % 2 else (r, g, b)), max(0, min(255, int(alpha * a))))
 
         glow = QRadialGradient(c, 30)
         glow.setColorAt(0.0, col(110 + 60 * self._lv))
@@ -300,7 +306,7 @@ class ReactorDot(QWidget):
                 r0 = 14
                 x0, y0 = c.x() + r0 * math.cos(ang), c.y() + r0 * math.sin(ang)
                 x1, y1 = c.x() + (r0 + length) * math.cos(ang), c.y() + (r0 + length) * math.sin(ang)
-                pen = QPen(col(150 + 90 * wob), 1.6)
+                pen = QPen(col(150 + 90 * wob, i), 1.6)
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 p.setPen(pen)
                 p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
@@ -312,11 +318,11 @@ class ReactorDot(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             for radius, width, segs, span, speed, alpha in ((11, 2.2, 3, 70, 260, 230), (17, 1.6, 2, 115, -170, 190),
                                                             (23, 1.0, 6, 22, 90, 140)):
-                pen = QPen(col(alpha), width)
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                p.setPen(pen)
                 rect = QRectF(c.x() - radius, c.y() - radius, 2 * radius, 2 * radius)
                 for k in range(segs):
+                    pen = QPen(col(alpha, k + (radius == 17)), width)
+                    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    p.setPen(pen)
                     start = (t * speed + k * 360 / segs) % 360
                     p.drawArc(rect, int(start * 16), int(span * 16))
             core = 4.5 + 1.3 * (0.5 + 0.5 * math.sin(t * 6))
@@ -325,7 +331,7 @@ class ReactorDot(QWidget):
             for k in range(3):
                 ph = (t * 0.85 + k / 3) % 1.0
                 radius = 8 + ph * 20
-                p.setPen(QPen(col((1 - ph) * (120 + 135 * min(1, 0.35 + self._lv))), 1.6))
+                p.setPen(QPen(col((1 - ph) * (120 + 135 * min(1, 0.35 + self._lv)), k), 1.6))
                 p.drawEllipse(c, radius, radius)
             core = 5 + 3 * self._lv
         else:
@@ -410,6 +416,8 @@ class JarvisUI:
         for mod in order:
             try:
                 self._win = __import__(mod).MKWindow(face_path)
+                import classic_warn
+                classic_warn.RUNNING[0] = "nov3" if mod == "ui_mk_nov3" else "new"
                 break
             except Exception as e:
                 err = e
@@ -548,17 +556,33 @@ class JarvisUI:
                 data["mic_gain"] = None if on else 1.0
                 API_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
 
+        def tick(act, on):
+            act.blockSignals(True)
+            act.setChecked(bool(on))
+            act.blockSignals(False)
+
+        def dot(on):
+            tick(self._act_dot, on)
+            self._toggle_dot(bool(on))
+
+        def suggestions(on):
+            tick(self._act_pro, on)
+            self._set_cfg_flag("proactive", bool(on))
+
+        def dev(on):
+            tick(self._act_dev, on)
+            self._toggle_dev(bool(on))
+
         settings.HOOKS.update({
-            "status_dot": lambda on: self._act_dot.setChecked(bool(on)),
+            "status_dot": dot,
             "popup_style": lambda k: self.set_dot_style(k),
             "popup_demo": lambda st: self._dot.set_state(st),
             "restart": self._restart,
             "window_style": lambda k: self._set_window_style(k),
-            "start_with_windows": lambda on: self._act_boot.setChecked(bool(on)),
-            "suggestions": lambda on: self._act_pro.setChecked(bool(on)),
+            "suggestions": suggestions,
             "wake_word": wake,
             "mic_boost": boost,
-            "dev": lambda on: self._act_dev.setChecked(bool(on)),
+            "dev": dev,
             "connect": lambda: getattr(self, "on_connect_accounts", lambda: None)(),
             "train": self._open_train_voice,
         })
@@ -767,14 +791,15 @@ class JarvisUI:
             st = None
         return st if st in ("new", "nov3") else "new"
 
-    def _set_window_style(self, key: str):
+    def _set_window_style(self, key: str) -> bool:
+        over = QApplication.activeWindow()
         if key == "nov3" and self._window_style() != "nov3":
             try:
                 import classic_warn
-                if not classic_warn.ask(None):
+                if not classic_warn.ask(over):
                     for k, a in self._win_acts.items():
                         a.setChecked(k == self._window_style())
-                    return
+                    return False
             except Exception as e:
                 print(f"[UI] classic warning: {e}")
         try:
@@ -785,8 +810,10 @@ class JarvisUI:
             print(f"[UI] couldn't save window style: {e}")
         for k, a in self._win_acts.items():
             a.setChecked(k == key)
-        self._tray.showMessage("J.A.R.V.I.S.", "Window style changes after a restart (tray → Restart Jarvis).",
-                               self._icon("LISTENING"), 3000)
+        import classic_warn
+        if classic_warn.restart_now(over, key):
+            QTimer.singleShot(150, self._restart)
+        return True
 
     def _sync_dot_style(self):
         try:
@@ -882,11 +909,12 @@ class JarvisUI:
             try:
                 import startup
                 startup.set_start_with_windows(enabled)
+                self.windows_note("J.A.R.V.I.S.", "Will start with Windows." if enabled
+                                  else "Won't start with Windows anymore.")
             except Exception as e:
                 print(f"[UI] start-with-Windows change failed: {e}")
+                self.windows_note("J.A.R.V.I.S.", f"Couldn't change it: {e}.")
         threading.Thread(target=work, daemon=True).start()
-        self._tray.showMessage("J.A.R.V.I.S.", "Will start with Windows." if enabled
-                               else "Won't start with Windows anymore.", self._icon("LISTENING"), 2500)
 
     _SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow",
               "TopLevelWindowForOverflowXamlIsland", "Xaml_WindowedPopupClass", "Windows.UI.Core.CoreWindow"}
@@ -1230,6 +1258,16 @@ class JarvisUI:
             pass
         self._win._quitting = True
         self._tray.hide()
+        try:
+            import ducking
+            ducking.restore_now()
+        except Exception:
+            pass
+        try:
+            import dnd
+            dnd.closing()
+        except Exception:
+            pass
         self._app.quit()
         os._exit(0)
 
@@ -1240,7 +1278,8 @@ class JarvisUI:
     @muted.setter
     def muted(self, v: bool):
         if bool(v) != bool(self._win._muted):
-            self._win._toggle_mute()
+            self._win._muted = bool(v)
+            self._win._mute_sig.emit()
 
     @property
     def current_file(self) -> str | None:

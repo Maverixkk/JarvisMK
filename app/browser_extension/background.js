@@ -289,7 +289,12 @@ function htmlText(html) {
     .replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
 }
 function priceFrom(html) {
-  const num = x => { const m = String(x == null ? '' : x).replace(/,/g, '').match(/(\d+(?:\.\d{1,2})?)/); return m ? parseFloat(m[1]) : null; };
+  const num = x => {
+    let s = String(x == null ? '' : x);
+    s = /,\d{2}(?!\d)/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    const m = s.match(/(\d+(?:\.\d{1,2})?)/);
+    return m ? parseFloat(m[1]) : null;
+  };
   const walk = o => {
     if (!o || typeof o !== 'object') return null;
     if (Array.isArray(o)) { for (const x of o) { const r = walk(x); if (r) return r; } return null; }

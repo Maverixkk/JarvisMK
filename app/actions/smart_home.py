@@ -93,7 +93,7 @@ def _tuya_sign(method: str, path: str, body: str, token: str, t: str) -> str:
     return hmac.new(cfg["tuya_access_secret"].encode(), message.encode(), hashlib.sha256).hexdigest().upper()
 
 
-def _tuya_request(method: str, path: str, body: dict | None = None, auth: bool = True):
+def _tuya_request(method: str, path: str, body: dict | None = None, auth: bool = True, again: bool = True):
     cfg = _cfg()
     if not (cfg.get("tuya_access_id") and cfg.get("tuya_access_secret")):
         raise RuntimeError("Smart Life isn't connected yet (no Tuya access ID/secret). Say 'connect accounts' to set it up.")
@@ -111,9 +111,9 @@ def _tuya_request(method: str, path: str, body: dict | None = None, auth: bool =
     r = requests.request(method, _tuya_base() + path, headers=headers, data=payload or None, timeout=10)
     j = r.json()
     if not j.get("success"):
-        if auth and str(j.get("code")) in ("1010", "1011", "1012"):
+        if auth and again and str(j.get("code")) in ("1010", "1011", "1012"):
             _tuya_token["expires"] = 0
-            return _tuya_request(method, path, body, auth)
+            return _tuya_request(method, path, body, auth, again=False)
         raise RuntimeError(f"Smart Life: {j.get('msg') or j}")
     return j.get("result")
 
@@ -593,7 +593,8 @@ def smart_home(action: str = "list", device: str = "", value: str = "", **_):
             if action in ("on", "off"):
                 _on_off(d, action == "on")
             elif action == "brightness":
-                level = max(1, min(100, int(re.sub(r"\D", "", str(value)) or 50)))
+                m = re.search(r"\d+(?:\.\d+)?", str(value))
+                level = max(1, min(100, round(float(m.group())) if m else 50))
                 if not _brightness(d, level):
                     failed.append(f"{d['name']} (can't dim)")
                     continue
@@ -609,7 +610,7 @@ def smart_home(action: str = "list", device: str = "", value: str = "", **_):
             done.append(d["name"])
         except Exception as e:
             failed.append(f"{d['name']} ({str(e)[:80]})")
-    what = {"on": "on", "off": "off", "brightness": f"at {value}%", "color": f"{value}"}.get(action, action)
+    what = {"on": "on", "off": "off", "brightness": f"at {level}%" if done else "", "color": f"{value}"}.get(action, action)
     msg = ""
     if done:
         msg = f"{', '.join(done)} {'is' if len(done) == 1 else 'are'} {what}."

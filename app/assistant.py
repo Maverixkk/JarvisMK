@@ -24,7 +24,7 @@ def _idle_seconds() -> float:
     li.cbSize = ctypes.sizeof(li)
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
         return 0.0
-    return max(0.0, (ctypes.windll.kernel32.GetTickCount() - li.dwTime) / 1000.0)
+    return max(0.0, ((ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0)
 
 
 def _names(items) -> str:

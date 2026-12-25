@@ -8,6 +8,7 @@ BASE_DIR = Path(__file__).resolve().parent
 FILE = BASE_DIR / "config" / "conversation.json"
 KEEP_HOURS = 12
 MAX_ENTRIES = 40
+HARD_MAX = 300
 _lock = threading.Lock()
 _summarising = threading.Event()
 
@@ -42,6 +43,7 @@ def record(user: str, reply: str):
         return
     with _lock:
         d = _load()
+        d["entries"] = (d.get("entries") or [])[1 - HARD_MAX:]
         d["entries"].append({"t": time.time(), "you": user[:400], "jarvis": reply[:500]})
         _save(d)
         long = len(d["entries"]) > MAX_ENTRIES

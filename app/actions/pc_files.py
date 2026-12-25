@@ -8,12 +8,11 @@ from pathlib import Path
 
 import psutil
 
+from actions.winutil import folder
+
 HOME = Path.home()
-PLACES = {
-    "downloads": [HOME / "Downloads"], "desktop": [HOME / "Desktop", HOME / "OneDrive" / "Desktop"],
-    "documents": [HOME / "Documents", HOME / "OneDrive" / "Documents"], "pictures": [HOME / "Pictures"],
-    "videos": [HOME / "Videos"], "music": [HOME / "Music"],
-}
+PLACES = {n: list(dict.fromkeys([folder(n), HOME / n.capitalize()]))
+          for n in ("downloads", "desktop", "documents", "pictures", "videos", "music")}
 INSTALLER_EXT = {".exe", ".msi", ".msix", ".appinstaller"}
 _INSTALL_WORDS = ("install", "setup", "launcher", "bootstrap")
 

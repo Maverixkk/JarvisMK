@@ -42,7 +42,9 @@ def keep_heard() -> bool:
 _OLD_HEARD = __import__("re").compile(
     r"^(\[(?:Voice|Timing|JARVIS|Speaker check)\][^\n]*?(?:phrase \(wake score peak [\d.]+\)|\(heard, no wake word\)|"
     r"\(stayed quiet — not meant for me|\(said 'Jarvis' but not to him\)|\(just a fragment, not a request — ignored\)|"
-    r"ignored \(didn't sound like you\)|\(false wake — (?:heard|no 'Jarvis' in)|speech-to-text [\d.]+s)):? ?.*$", __import__("re").M)
+    r"ignored \(didn't sound like you\)|\(false wake — (?:heard|no 'Jarvis' in)|speech-to-text [\d.]+s|"
+    r"wake \(live\) after \d+ ms|wake check [\d.]+s|\(heard 'Jarvis', then nothing for me|"
+    r"\(easy interrupt: nothing to act on —|\(second listen found 'Jarvis'|✋ interrupted by[^:\n]*)):? ?.*$", __import__("re").M)
 
 
 def scrub_old_logs():
@@ -89,7 +91,7 @@ def _cfg() -> dict:
     except Exception:
         return {}
     own_voice = False
-    if d.get("experimental_mode") is True and d.get("attitude"):
+    if d.get("attitude"):
         try:
             import attitude
             st = attitude.MODES.get(str(d.get("attitude")).lower(), {}).get("voice")
@@ -444,8 +446,13 @@ def strip_wake_word(text: str):
     return None
 
 
+CPU_MODEL, OLD_CPU_MODEL = "base.en", "distil-small.en"
+
+
 def model_downloaded(model: str = "") -> bool:
-    model = model or _cfg().get("whisper_model") or "distil-small.en"
+    model = model or _cfg().get("whisper_model") or ""
+    if not model:
+        return any(model_downloaded(m) for m in (CPU_MODEL, OLD_CPU_MODEL))
     if os.path.isdir(model):
         return True
     roots = [os.environ.get("HF_HUB_CACHE"), os.environ.get("HF_HOME") and os.path.join(os.environ["HF_HOME"], "hub"),
@@ -898,9 +905,11 @@ class Listener:
             raise RuntimeError(f"no microphone would open ({last})")
         self.recognizer.energy_threshold = min(max(self.recognizer.energy_threshold, 150), 1500)
         self.recognizer.dynamic_energy_threshold = False
-        model = _cfg().get("whisper_model") or ("small.en" if _cfg().get("whisper_device") == "cuda" else "distil-small.en")
+        model = _cfg().get("whisper_model") or ("small.en" if _cfg().get("whisper_device") == "cuda" else
+                                               OLD_CPU_MODEL if model_downloaded(OLD_CPU_MODEL) and not model_downloaded(CPU_MODEL)
+                                               else CPU_MODEL)
         print(f"[Voice] Loading speech model '{model}'"
-              + ("..." if model_downloaded(model) else " (downloading it first, ~300 MB, one time only)..."))
+              + ("..." if model_downloaded(model) else " (downloading it first, one time only)..."))
         threads = max(4, (os.cpu_count() or 4) - 2)
         self.model_name, self.threads = model, threads
         gpu = _cfg().get("whisper_device") == "cuda"
@@ -914,7 +923,11 @@ class Listener:
                 print(f"[Voice] graphics card unavailable ({e}); using the CPU")
                 gpu = False
         if not gpu:
+            threads = self.threads = max(4, min(8, (os.cpu_count() or 4) // 2))
             self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=threads)
+            self.model.jarvis_light = model in (CPU_MODEL, OLD_CPU_MODEL)
+            if model == OLD_CPU_MODEL and not _cfg().get("whisper_model"):
+                threading.Thread(target=self._get_quick_model, daemon=True, name="quick-ears").start()
             if not _cfg().get("whisper_device"):
                 threading.Thread(target=self._try_gpu, daemon=True).start()
         try:
@@ -931,6 +944,22 @@ class Listener:
         self.race_until = 0.0
         self._racer_loading = False
         self.game_on = False
+
+    def _get_quick_model(self):
+        try:
+            from faster_whisper import WhisperModel
+            m = WhisperModel(CPU_MODEL, device="cpu", compute_type="int8", cpu_threads=self.threads)
+            m.jarvis_light = True
+            for _ in range(100):
+                if hasattr(self, "on_gpu"):
+                    break
+                time.sleep(0.1)
+            if not self.on_gpu and self.model_name == OLD_CPU_MODEL:
+                self.model = self.backup = m
+                self.model_name = CPU_MODEL
+                print("[Voice] ⚡ switched to the quicker speech model")
+        except Exception as e:
+            print(f"[Voice] quicker speech model unavailable ({e}); trying again next start")
 
     def _speech_sample(self):
         import numpy as np
@@ -1067,7 +1096,9 @@ class Listener:
         try:
             from faster_whisper import WhisperModel
             _use_nvidia_dlls()
-            self.model = WhisperModel(self.model_name, device="cuda", compute_type="float16")
+            self.model = WhisperModel("small.en" if self.model_name in (CPU_MODEL, OLD_CPU_MODEL) else self.model_name,
+                                      device="cuda", compute_type="float16")
+            self.on_gpu = True
             print("[Voice] ⚡ speech recognition moved to the graphics card")
             threading.Thread(target=self._load_big_model, daemon=True).start()
             if installed and on_notice:
@@ -1091,7 +1122,10 @@ class Listener:
         if careful and getattr(self, "on_gpu", False) and _tt.time() < getattr(self, "race_until", 0.0):
             careful = False
         beam = 5 if careful else (self.beam if model is self.model else 1)
-        text, conf = self._decode(model, samples, beam, self.prompt, hot)
+        light = getattr(model, "jarvis_light", False)
+        if light:
+            careful = False
+        text, conf = self._decode(model, samples, beam, "Jarvis." if light else self.prompt, hot)
         text = drop_hallucination(text)
         odd = made_up_words(text) if careful else []
         hits = _glossary_hits(text, self.prompt) if careful and text else []
@@ -1236,7 +1270,7 @@ class Listener:
             quick = self._transcribe(self.fast, samples)
             cmd = strip_wake_word(quick) if quick else None
             if cmd is None or cmd == "":
-                print(f"[Timing] wake check {_t.perf_counter() - t0:.2f}s: {quick!r}")
+                print(f"[Timing] wake check {_t.perf_counter() - t0:.2f}s: {heard_text(quick)}")
                 if _is_prompt_echo(quick, self.prompt):
                     return ""
                 return "" if quick.lower().strip(" .!?,") in _NOISE else quick
@@ -2268,7 +2302,7 @@ def _load_kokoro():
 
 def voicevox_why_not() -> str:
     d = _cfg()
-    if d.get("experimental_mode") is not True or not d.get("voicevox_on"):
+    if not d.get("voicevox_on"):
         return "its switch is off"
     a = str(d.get("attitude") or "").lower()
     if not a:
@@ -2336,7 +2370,7 @@ def warm_clips():
     for line in list(warm_lines):
         try:
             path = _clip_path(line)
-            if not path.exists():
+            if not _have_clip(path):
                 _make_clip(line, path)
         except Exception as e:
             print(f"[Voice] couldn't pre-make {line!r}: {e}")
@@ -2399,7 +2433,7 @@ def _kokoro_pcm(k, sentence: str, rate: int):
 
 def _asmr() -> bool:
     d = _cfg()
-    return d.get("experimental_mode") is True and bool(d.get("asmr")) and str(d.get("attitude") or "").lower() == "mommy"
+    return bool(d.get("asmr")) and str(d.get("attitude") or "").lower() == "mommy"
 
 
 def _speak_kokoro(text: str, engine: str = "kokoro") -> bool:
@@ -2491,42 +2525,49 @@ def _clip_path(text: str, no_vs: bool = False) -> Path:
     return BASE_DIR / "config" / "voice_cache" / f"{key}.mp3"
 
 
+def _have_clip(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 500
+    except OSError:
+        return False
+
+
 def _make_clip(text: str, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.name.startswith("vv_"):
-        import voicevox_voice
-        tmp = path.with_suffix(".part")
-        tmp.write_bytes(voicevox_voice.speak_wav(text))
+    tmp = path.with_name(f"{path.stem}_{threading.get_ident()}.part")
+    try:
+        if path.name.startswith("vv_"):
+            import voicevox_voice
+            tmp.write_bytes(voicevox_voice.speak_wav(text))
+        elif path.name.startswith("v_"):
+            import voicestudio
+            tmp.write_bytes(voicestudio.speak_wav(text))
+        elif path.suffix == ".wav":
+            import numpy as np
+            import soundfile as sf
+            k = _load_kokoro()
+            samples, sr = _kokoro_create(k, text)
+            sf.write(str(tmp), np.asarray(samples, dtype=np.float32), sr, format="WAV")
+        else:
+            import edge_tts
+            cfg = _cfg()
+            asyncio.run(edge_tts.Communicate(text, cfg.get("voice") or "en-GB-RyanNeural",
+                                             rate=cfg.get("voice_rate") or "+0%",
+                                             pitch=cfg.get("voice_pitch") or "+0Hz").save(str(tmp)))
+        if not _have_clip(tmp):
+            raise RuntimeError("no sound came back")
         tmp.replace(path)
-        return
-    if path.name.startswith("v_"):
-        import voicestudio
-        tmp = path.with_suffix(".part")
-        tmp.write_bytes(voicestudio.speak_wav(text))
-        tmp.replace(path)
-        return
-    if path.suffix == ".wav":
-        import numpy as np
-        import soundfile as sf
-        k = _load_kokoro()
-        samples, sr = _kokoro_create(k, text)
-        sf.write(str(path), np.asarray(samples, dtype=np.float32), sr)
-    else:
-        import edge_tts
-        cfg = _cfg()
-        asyncio.run(edge_tts.Communicate(text, cfg.get("voice") or "en-GB-RyanNeural",
-                                         rate=cfg.get("voice_rate") or "+0%",
-                                         pitch=cfg.get("voice_pitch") or "+0Hz").save(str(path)))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def premake_clip(text: str):
     path = _clip_path(text)
     try:
-        if not path.exists():
+        if not _have_clip(path):
             _make_clip(text, path)
     except Exception as e:
         print(f"[Voice] couldn't get a line ready early: {type(e).__name__}")
-        path.unlink(missing_ok=True)
 
 
 def play_cached(text: str = "Sir?", play: bool = True):
@@ -2537,7 +2578,7 @@ def play_cached(text: str = "Sir?", play: bool = True):
     with _speak_lock:
         _stop_event.clear()
         try:
-            if not path.exists():
+            if not _have_clip(path):
                 try:
                     _make_clip(text, path)
                 except Exception as e:
@@ -2545,7 +2586,7 @@ def play_cached(text: str = "Sir?", play: bool = True):
                         raise
                     print(f"[Voice] VoiceStudio clip failed ({e}); using his normal voice for it")
                     path = _clip_path(text, no_vs=True)
-                    if not path.exists():
+                    if not _have_clip(path):
                         _make_clip(text, path)
             if play:
                 try:
@@ -2598,14 +2639,14 @@ def speak(text: str, force: bool = False):
         print(f"[Voice] (stopped — not saying: {text[:50]!r})")
         return
     _wait_local_voice()
+    if _barge["held"] and _wait_barge() == "cancel":
+        print(f"[Voice] (interrupted — not saying: {text[:50]!r})")
+        return
     try:
         import ducking
         ducking.start()
     except Exception:
         ducking = None
-    if _barge["held"] and _wait_barge() == "cancel":
-        print(f"[Voice] (interrupted — not saying: {text[:50]!r})")
-        return
     _speaking[0] += 1
     try:
         for _ in range(3):
@@ -2641,7 +2682,7 @@ _vv_told = [None]
 def _vv_check():
     try:
         d = _cfg()
-        if d.get("experimental_mode") is not True or not d.get("voicevox_on"):
+        if not d.get("voicevox_on"):
             return
         why = voicevox_why_not()
         if why and why != _vv_told[0]:
@@ -3100,6 +3141,17 @@ class StreamListener:
     def _is_speech(self, rms):
         return rms > max(self._speech_floor(), self.noise * 2.5)
 
+    def _just_the_room(self, steady: list, rms, vp) -> bool:
+        if vp >= 0.2:
+            steady.clear()
+            return False
+        steady.append(rms)
+        del steady[:-6]
+        if len(steady) < 6 or max(steady) > 1.8 * min(steady):
+            return False
+        self.noise = 0.6 * self.noise + 0.4 * sum(steady) / 6
+        return True
+
     def _voice_prob(self, frame) -> float:
         if self.vad is None:
             return 1.0
@@ -3242,6 +3294,7 @@ class StreamListener:
         job = None
         voiced = 0
         barge_next, barge_tries = 0, 0
+        steady: list = []
         while _t.time() < end or speaking:
             if MUTED[0]():
                 return None
@@ -3251,7 +3304,7 @@ class StreamListener:
             if job is not None and job["done"].is_set():
                 if job["hit"] and _t.time() > self.cooldown_until:
                     behind = self.q.qsize() * 80
-                    print(f"[Voice] ⚡ wake (live) after {job['ms']} ms: {job['text']!r}"
+                    print(f"[Voice] ⚡ wake (live) after {job['ms']} ms: {heard_text(job['text'])}"
                           + (f" — running {behind} ms behind" if behind >= 240 else ""))
                     self.cooldown_until = _t.time() + 1.5
                     return {"type": "wake", "pre": list(seg), "source": "live"}
@@ -3266,6 +3319,8 @@ class StreamListener:
             if is_speech or speaking:
                 vp = self._voice_prob(frame)
                 vmax = max(vmax, vp)
+                if is_speech and self.vad is not None:
+                    is_speech = not self._just_the_room(steady, rms, vp)
             voiced = voiced + 1 if (is_speech and vp >= 0.6) else 0
             self._duck_check(rms, voiced)
             if is_speech:
@@ -3299,7 +3354,7 @@ class StreamListener:
                     else:
                         return {"type": "wake", "pre": list(self.ring[-8:]), "source": "detector",
                                 "clip": list(self.ring), "score": score}
-            if is_speech:
+            if is_speech and len(seg) <= 375:
                 if not speaking:
                     t_start = _t.time() - 0.08 * max(0, self.q.qsize())
                 speaking, silent = True, 0
@@ -3411,6 +3466,11 @@ class StreamListener:
             if frame is None:
                 if not held and not started and _t.time() > t_end:
                     return ""
+                if _t.time() > hard_stop:
+                    if not started:
+                        return ""
+                    print("[Voice] stopped recording (no sound from the mic)")
+                    break
                 continue
             rms = self._rms(frame)
             speaking_now = self._is_speech(rms) and not (voice and rms < voice * 0.33)
@@ -3468,6 +3528,7 @@ class StreamListener:
             prog.join(timeout=3)
         t0 = _t.perf_counter()
         audio = self._to_float(frames)
+        LAST_COMMAND_AUDIO[:] = [audio, _t.time()]
         quick = ""
         noise = {"", ".", "thanks for watching", "thank you for watching"} if followup else _NOISE
         if talk <= 14 and not no_quick:

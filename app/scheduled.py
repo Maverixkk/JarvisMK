@@ -151,8 +151,8 @@ def cancel(match: str = "") -> str:
         if m in ("", "all", "everything", "them", "it", "that"):
             keep = [] if m in ("all", "everything", "them") or len(items) <= 1 else items[:-1]
         else:
-            words = [w for w in re.findall(r"\w+", m) if len(w) > 2]
-            keep = [x for x in items if not all(w in x["command"].lower() for w in words)]
+            words = [w for w in re.findall(r"\w+", m) if len(w) > 2] or re.findall(r"\w+", m)
+            keep = [x for x in items if not words or not all(w in x["command"].lower() for w in words)]
         gone = [x for x in items if x not in keep]
         _save(keep)
     if not gone:

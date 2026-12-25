@@ -393,14 +393,21 @@ def _state(vk: int) -> tuple[bool, bool]:
     return bool(v & 0x8000), bool(v & 0x0001)
 
 
+_on = [True, 0.0]
+
+
 def _cfg_on() -> bool:
+    if abs(time.time() - _on[1]) < 1.0:
+        return _on[0]
     import json
     from pathlib import Path
     try:
-        return json.loads((Path(__file__).resolve().parent / "config" / "api_keys.json")
-                          .read_text(encoding="utf-8")).get("hotkeys", True)
+        _on[0] = json.loads((Path(__file__).resolve().parent / "config" / "api_keys.json")
+                            .read_text(encoding="utf-8")).get("hotkeys", True)
     except Exception:
-        return True
+        _on[0] = True
+    _on[1] = time.time()
+    return _on[0]
 
 
 def _write_key(on_write, st: dict, vk, now: float):

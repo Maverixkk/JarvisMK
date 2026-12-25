@@ -56,7 +56,7 @@ def auto_on() -> bool:
 
 def apps() -> list[str]:
     a = _cfg().get("perf_apps")
-    return [str(x) for x in a] if isinstance(a, list) and a else list(DEFAULT_APPS)
+    return [str(x) for x in a] if isinstance(a, list) else list(DEFAULT_APPS)
 
 
 def on_change(fn):

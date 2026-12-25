@@ -132,9 +132,28 @@ def _rel(p: Path) -> str:
         return str(p)
 
 
+def _newline(p: Path) -> str:
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        return os.linesep
+    crlf = raw.count(b"\r\n")
+    lf = raw.count(b"\n") - crlf
+    return os.linesep if not crlf and not lf else ("\r\n" if crlf >= lf else "\n")
+
+
+def _save(p: Path, text: str, newline: str):
+    with open(p, "w", encoding="utf-8", newline=newline) as f:
+        f.write(text.replace("\r\n", "\n"))
+
+
 def _backup(p: Path):
     if p.exists() and p.is_file():
-        b = _root() / ".jarvis_backups" / datetime.datetime.now().strftime("%Y%m%d_%H%M%S") / _rel(p)
+        stamp, n = datetime.datetime.now().strftime("%Y%m%d_%H%M%S"), 1
+        b = _root() / ".jarvis_backups" / stamp / _rel(p)
+        while b.exists():
+            n += 1
+            b = _root() / ".jarvis_backups" / f"{stamp}_{n}" / _rel(p)
         b.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(p, b)
 
@@ -224,7 +243,7 @@ def code_write(path: str = "", content: str = "", **_) -> str:
         before = p.read_text(encoding="utf-8", errors="replace") if existed else ""
         _backup(p)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content or "", encoding="utf-8")
+        _save(p, content or "", _newline(p))
         _count(p, before, content or "", new=not existed)
         return f"{'Rewrote' if existed else 'Created'} {_rel(p)} ({len((content or '').splitlines())} lines)."
     except Exception as e:
@@ -242,11 +261,35 @@ def code_edit(path: str = "", old: str = "", new: str = "", **_) -> str:
             return f"NOT CHANGED: that text is in the file {n} times. Include more around it so it's unique."
         _backup(p)
         after = text.replace(old, new, 1)
-        p.write_text(after, encoding="utf-8")
+        _save(p, after, _newline(p))
         _count(p, text, after)
         return f"Edited {_rel(p)}."
     except Exception as e:
         return _err(e)
+
+
+def _run_all(cmd: str, cwd: str, limit: float):
+    import time
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    p = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], cwd=cwd,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         encoding="utf-8", errors="replace", creationflags=flags)
+    end, stop = time.time() + limit, modes.CANCEL[0]
+    while True:
+        try:
+            out, err = p.communicate(timeout=0.5)
+            return p.returncode, out or "", err or "", ""
+        except subprocess.TimeoutExpired:
+            why = "they pressed Stop" if stop is not None and stop.is_set() else \
+                  f"it ran longer than {limit:.0f}s" if time.time() > end else ""
+            if not why:
+                continue
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, creationflags=flags)
+        try:
+            out, err = p.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            out, err = "", ""
+        return None, out or "", err or "", why
 
 
 def code_run(command: str = "", timeout: int = 120, **_) -> str:
@@ -258,20 +301,16 @@ def code_run(command: str = "", timeout: int = 120, **_) -> str:
     if not cmd:
         return "Give a command."
     a = modes.ask(f"Run this command in {root.name}?\n\n{cmd}", ["Run it", "Don't run it"], cancel=modes.CANCEL[0])
-    if not a or not re.match(r"\s*(run|y|yes|ok|okay|sure|go|do it)", a, re.I):
+    if not modes.said_yes(a, "run"):
         return "NOT RUN: they said no (or didn't answer). Don't try it another way; ask what they'd like."
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], cwd=str(root),
-                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=max(5, min(int(timeout or 120), 900)),
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr.strip() else "")
-        out = out.strip()
+        code, out, err, stopped = _run_all(cmd, str(root), max(5, min(int(timeout or 120), 900)))
+        out = (out + (("\n[stderr]\n" + err) if err.strip() else "")).strip()
         if len(out) > 8000:
             out = out[:2500] + "\n…(cut)…\n" + out[-5000:]
-        return f"Exit code {r.returncode}.\n{out or '(no output)'}"
-    except subprocess.TimeoutExpired:
-        return f"Stopped: it ran longer than {timeout}s."
+        if stopped:
+            return f"Stopped: {stopped}." + (f" What it said so far:\n{out}" if out else "")
+        return f"Exit code {code}.\n{out or '(no output)'}"
     except Exception as e:
         return _err(e)
 
@@ -287,7 +326,7 @@ def code_delete(path: str = "", **_) -> str:
         return _err(e)
     a = modes.ask(f"Delete {_rel(p)}? (A copy goes to .jarvis_backups, so it can be brought back.)",
                   ["Delete it", "Keep it"], cancel=modes.CANCEL[0])
-    if not a or not re.match(r"\s*(delete|y|yes|ok|okay|sure|go|do it)", a, re.I):
+    if not modes.said_yes(a, "delete"):
         return "NOT DELETED: they said no."
     dest = _root() / ".jarvis_backups" / "deleted" / datetime.datetime.now().strftime("%Y%m%d_%H%M%S") / _rel(p)
     dest.parent.mkdir(parents=True, exist_ok=True)

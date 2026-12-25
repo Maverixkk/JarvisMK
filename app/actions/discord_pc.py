@@ -333,6 +333,20 @@ def _remember(display: str, username: str, said: str):
         print(f"[Discord] couldn't save contact: {e}")
 
 
+def _type_and_send(hwnd, chat: str, message: str) -> str:
+    def there():
+        return winutil.foreground() == hwnd and _norm(_chat_name(winutil.title(hwnd))) == _norm(chat)
+    if not there():
+        return "NOT SENT. Another window or chat came up before I could type it. Ask if you should try again."
+    winutil.paste_text(message)
+    time.sleep(0.1)
+    if not there():
+        return ("NOT SENT. Another window or chat came up while I was typing it, so I didn't press Enter; the message "
+                "may still be sitting in the box. Ask if you should try again.")
+    winutil.keys("enter")
+    return ""
+
+
 def discord_message(to: str = "", message: str = "", confirmed: bool = False, opened_ok: str = "", **_) -> str:
     to = (to or "").strip()
     message = (message or "").strip().strip('"\u201c\u201d').strip()
@@ -355,10 +369,10 @@ def discord_message(to: str = "", message: str = "", confirmed: bool = False, op
     if not confirmed and not (rec or {}).get("trusted") and confirm_on():
         return (f"NOT SENT YET. Read it back to the user first — 'Send {message} to {who}{via} on Discord?' — and "
                 f"only call this again with confirmed=true (and to='{who}') after they say yes.")
+    before = winutil.foreground()
     hwnd = _open_discord()
     if not hwnd:
         return "Couldn't open Discord, so nothing was sent."
-    before = winutil.foreground()
     try:
         if not winutil.bring_to_front(hwnd):
             return "Couldn't bring Discord to the front, so nothing was sent."
@@ -384,9 +398,9 @@ def discord_message(to: str = "", message: str = "", confirmed: bool = False, op
         time.sleep(0.2)
         winutil.keys("esc")
         time.sleep(0.15)
-        winutil.paste_text(message)
-        time.sleep(0.1)
-        winutil.keys("enter")
+        problem = _type_and_send(hwnd, chat, message)
+        if problem:
+            return problem
         time.sleep(0.2)
         if opened_ok or (not rec and _norm(chat) != _norm(to)):
             _remember(chat, target, to)
@@ -610,6 +624,7 @@ _OPEN_WORDS = {re.sub(r"[^a-z0-9]", "", w) for w in _OPEN_WORDS}
 def _send_here(message: str, confirmed: bool) -> str:
     if not message:
         return "Need what to say."
+    before = winutil.foreground()
     hwnd = _open_discord()
     if not hwnd:
         return "Couldn't open Discord, so nothing was sent."
@@ -622,7 +637,6 @@ def _send_here(message: str, confirmed: bool) -> str:
     if not confirmed and confirm_on():
         return (f"NOT SENT YET. The chat open is '{chat}'. Read it back — 'Send {message} in {chat}?' — and only "
                 f"call again with to='open' and confirmed=true after they say yes.")
-    before = winutil.foreground()
     try:
         if not winutil.bring_to_front(hwnd):
             return "Couldn't bring Discord to the front, so nothing was sent."
@@ -631,9 +645,9 @@ def _send_here(message: str, confirmed: bool) -> str:
         time.sleep(0.15)
         winutil.keys("esc")
         time.sleep(0.15)
-        winutil.paste_text(message)
-        time.sleep(0.1)
-        winutil.keys("enter")
+        problem = _type_and_send(hwnd, chat, message)
+        if problem:
+            return problem
         time.sleep(0.2)
         note_sent(chat)
         _learn_my_name(hwnd, message)

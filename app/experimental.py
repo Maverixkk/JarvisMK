@@ -47,7 +47,7 @@ except Exception:
     pass
 
 try:
-    from PyQt6.QtCore import Qt, QRectF, QSize, pyqtSignal, QObject, QTimer, QVariantAnimation, QEasingCurve
+    from PyQt6.QtCore import Qt, QPointF, QRectF, QSize, pyqtSignal, QObject, QTimer, QVariantAnimation, QEasingCurve
     from PyQt6.QtGui import QColor, QPainter, QFont, QLinearGradient, QPainterPath, QPen
     from PyQt6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
     _QT = True
@@ -79,38 +79,15 @@ def _rows():
         import background_brain
         return background_brain.set_ask_first(on)
 
-    def ah_get():
-        return bool(_cfg().get("act_ahead", False))
-
-    def ah_set(on):
-        _write("act_ahead", bool(on))
-        return ("Act ahead on: when what you say makes your next step obvious, he does it and tells you." if on
-                else "Act ahead off: he only does what you ask.")
-
-    def att_rows():
-        try:
-            import attitude as A
-        except Exception:
-            return []
-        out = []
-        for k, v in A.MODES.items():
-            out.append((f"attitude_{k}", f"Attitude: {v['name']}", v["what"],
-                        (lambda k=k: A.current() == k),
-                        (lambda on, k=k: A.set_mode(k if on else ""))))
-        return out
-
-    return att_rows() + [
+    return [
         ("background", "Background thinking",
          "He runs auto-lock, what he says on his own and small fixes himself. Costs up to $1 a day on your AI "
          "key.", bg_get, bg_set),
         ("brain_ask_first", "Ask first",
          "He asks before anything big.", ask_get, ask_set),
-        ("speaker_check", "Speaker check",
-         "Only obeys your voice.",
+        ("speaker_check", "Speaker check  ·  unreliable",
+         "Only obeys your voice. He can get it wrong and ignore you too.",
          sc_get, sc_set),
-        ("act_ahead", "Act ahead",
-         "He does your obvious next step himself. Say \"fine, I'll use Netflix\" and he opens it.",
-         ah_get, ah_set),
     ]
 
 
@@ -187,6 +164,21 @@ if _QT:
             if not live:
                 p.setOpacity(0.45)
             p.drawRoundedRect(QRectF(1, 2, 36, 18), 9, 9)
+            if getattr(self, "candy", False):
+                cane = QPainterPath()
+                cane.addRoundedRect(QRectF(1, 2, 36, 18), 9, 9)
+                p.save()
+                p.setClipPath(cane)
+                p.fillPath(cane, _mix(QColor("#3a3a38"), QColor("#f6f1ec"), c))
+                p.setPen(QPen(_mix(QColor("#4a4947"), QColor("#d8343f"), c), 4.6))
+                for x in range(-14, 48, 11):
+                    p.drawLine(QPointF(x, 24), QPointF(x + 16, -2))
+                p.restore()
+                p.setPen(QPen(QColor(20, 10, 10, 70), 1))
+                p.setBrush(_mix(QColor(DIM), QColor("#ffffff"), c))
+                p.drawEllipse(QPointF(10 + 18 * c, 11), 7.2, 7.2)
+                p.end()
+                return
             p.setBrush(_mix(QColor(DIM if live else FAINT), QColor(BG), c))
             if self._surge and self._tick.isActive() and c > 0.5:
                 track = QPainterPath()

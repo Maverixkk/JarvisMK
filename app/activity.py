@@ -52,7 +52,7 @@ def _idle_seconds() -> float:
     li.cbSize = ctypes.sizeof(li)
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
         return 0.0
-    return max(0.0, (ctypes.windll.kernel32.GetTickCount() - li.dwTime) / 1000.0)
+    return max(0.0, ((ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0)
 
 
 def _clean_title(app: str, title: str) -> str:
@@ -117,13 +117,19 @@ def never_track(app: str, on: bool = True) -> str:
     return f"{app.capitalize()} gets tracked again."
 
 
+_MUSIC = "spotify music"
+
+
 def forget_app(app: str):
     a = app.lower()
     with _lock:
-        for f in DIR.glob("*.json"):
+        for f in {*DIR.glob("*.json"), _path(_day.get("day") or _today())}:
             d = _day if _day.get("day") == f.stem else _load(f.stem)
             d["apps"] = {k: v for k, v in d.get("apps", {}).items() if a not in k.lower()}
             d["sessions"] = [x for x in d.get("sessions", []) if a not in str(x[2]).lower()]
+            d["games"] = {k: v for k, v in d.get("games", {}).items() if a not in k.lower()}
+            if a in _MUSIC:
+                d["songs"] = []
             if d is not _day:
                 f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     _save()
@@ -142,10 +148,16 @@ def forget_recent(minutes: float = 10) -> str:
                     continue
                 gone = x[1] - max(x[0], cut)
                 d["apps"][x[2]] = max(0, d.get("apps", {}).get(x[2], 0) - gone)
+                said = " ".join([str(x[2]), *map(str, x[3])]).lower()
+                for g in d.get("games") or {}:
+                    if g.lower() in said:
+                        d["games"][g] = max(0, d["games"][g] - gone)
                 if x[0] < cut:
                     keep.append([x[0], cut, x[2], x[3][:1]])
             d["sessions"] = keep
             d["songs"] = [x for x in d.get("songs", []) if x[0] < cut]
+            for k in ("apps", "games"):
+                d[k] = {n: v for n, v in (d.get(k) or {}).items() if v > 0}
             if d is not _day and _path(day).exists():
                 _path(day).write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     _save()
@@ -231,10 +243,10 @@ def _tick():
             else:
                 ses.append([now, now, app, [what] if what else []])
                 del ses[:-600]
-        if s.get("game"):
+        if s.get("game") and not _never(s["game"]):
             _day["games"][s["game"]] = _day["games"].get(s["game"], 0) + TICK
         song = s.get("playing") or ""
-        if song and (not _day["songs"] or _day["songs"][-1][1] != song):
+        if song and not _never(_MUSIC) and (not _day["songs"] or _day["songs"][-1][1] != song):
             _day["songs"].append([now, song])
             del _day["songs"][:-300]
 
@@ -322,7 +334,12 @@ def my_activity(day: str = "today", what: str = "summary", around: str = "", **_
         if around:
             m = re.search(r"(\d{1,2})(?::(\d\d))?\s*(am|pm)?", around.lower())
             if m:
-                h = int(m.group(1)) % 12 + (12 if (m.group(3) == "pm" or (not m.group(3) and int(m.group(1)) < 8)) else 0)
+                n = int(m.group(1))
+                if m.group(3):
+                    h = n % 12 + (12 if m.group(3) == "pm" else 0)
+                else:
+                    h = n if n >= 8 or m.group(1) in ("0", "00") else n + 12
+                h = min(23, h)
                 base = datetime.datetime.fromisoformat(key).replace(hour=h, minute=int(m.group(2) or 0)).timestamp()
                 ses = [s for s in d["sessions"] if s[1] >= base - 1800 and s[0] <= base + 1800]
         lines = [f"{_clock(a)}–{_clock(b)} {app}" + (f": {'; '.join(w[:3])}" if w else "") for a, b, app, w in ses[-40:]]

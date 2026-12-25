@@ -28,7 +28,9 @@ from PyQt6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLa
                              QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
                              QCheckBox, QComboBox, QGraphicsOpacityEffect)
 
+import holiday
 import ui as _ui
+import ui_snow
 
 API_FILE = _ui.API_FILE
 
@@ -53,6 +55,8 @@ def _orb_rgb(state: str):
         return GREY_RGB.get(state, GREY_RGB["LISTENING"])
     if _tint["on"] and state in ("RECORDING", "THINKING", "PROCESSING", "SPEAKING"):
         return _TINT_RGB
+    if holiday.orb(state):
+        return holiday.GREEN
     return STATE_RGB.get(state, STATE_RGB["LISTENING"])
 
 
@@ -265,9 +269,11 @@ class RingBadge(QWidget):
 
 
 
-def _particle_pen(rgb, bucket, edge, scale, opacity=1.0):
+def _particle_pen(rgb, bucket, edge, scale, opacity=1.0, tinted=False):
     alpha = int(255 * (bucket // 3 + 0.5) / 5 * opacity)
     color = QColor(*rgb, alpha) if edge else QColor(225, 245, 255, int(alpha * 0.85))
+    if tinted and not edge:
+        color = QColor(*holiday.soft(rgb), alpha)
     pen = QPen(color, (0.9 + bucket % 3) * scale)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     return pen
@@ -443,13 +449,15 @@ class ParticleSphere(QWidget):
         cyanish = rim > 0.55
         if self.pop:
             self.particle_style = bucket * 2 + cyanish
+        red = holiday.stripes(np, pts) if holiday.orb(self.state) else None
         for b in np.unique(bucket):
             for edge in (False, True):
                 sel = (bucket == b) & (cyanish == edge) & home
                 if not sel.any():
                     continue
-                p.setPen(_particle_pen((cr, cg, cb), int(b), edge, self.dot_scale, A))
-                p.drawPoints(QPolygonF([QPointF(float(xx), float(yy)) for xx, yy in zip(sx[sel], sy[sel])]))
+                for rgb, part in (((cr, cg, cb), sel),) if red is None else (((cr, cg, cb), sel & ~red), (holiday.RED, sel & red)):
+                    p.setPen(_particle_pen(rgb, int(b), edge, self.dot_scale, A, red is not None))
+                    p.drawPoints(QPolygonF([QPointF(float(xx), float(yy)) for xx, yy in zip(sx[part], sy[part])]))
         p.end()
 
 
@@ -733,6 +741,8 @@ class HeardWords(QWidget):
     def _visible(self):
         out, width, dots, cap = [], 0, 0, self._capacity()
         for w in reversed(self.words):
+            if w["gone"]:
+                break
             ww, _, D, _ = self._dots(w["t"])
             if out and (len(out) >= self.MAX_WORDS or width + self.SPACE + ww > self.MAX_W or dots + len(D) > cap):
                 break
@@ -904,9 +914,10 @@ class HeardWords(QWidget):
             sh.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(sh)
             p.drawPoints(every)
+        xmas = holiday.orb(getattr(self._ball(), "state", ""))
         for style in np.unique(styles):
             bucket, edge = divmod(int(style), 2)
-            p.setPen(_particle_pen(rgb, bucket, edge, scale))
+            p.setPen(_particle_pen(rgb, bucket, edge, scale, tinted=xmas))
             p.drawPoints(QPolygonF([QPointF(float(x), float(y)) for x, y in P[styles == style]]))
         p.end()
 
@@ -1022,7 +1033,8 @@ class TimerRing(QWidget):
 
     def _place(self, index: int):
         anchor = self._anchor()
-        if anchor:
+        from PyQt6.QtCore import QPoint
+        if anchor and QApplication.screenAt(QPoint(anchor[0] + self.SIZE // 2, anchor[1] + self.SIZE // 2)):
             bx, by = anchor
             self.move(bx - index * (self.SIZE + 10), by)
             return
@@ -1599,6 +1611,8 @@ class EverydayCard(_LifeMixin, QWidget):
             lay.addWidget(_wlabel(self.spec["big"], W_TEXT, 12))
 
     def _act(self, action: str):
+        if self._dir < 0:
+            return
         if self.on_action:
             try:
                 self.on_action(action, None)
@@ -1613,7 +1627,7 @@ class EverydayCard(_LifeMixin, QWidget):
     def leaveEvent(self, ev):
         self._hover = False
         self._born = time.time() - max(0.0, self._life - 4.0) if self._life else self._born
-        self._life_extend(4.0)
+        self._life_extend(4.0, at_least=self.kind == "reminder")
         super().leaveEvent(ev)
 
     def fade_out(self):
@@ -2630,11 +2644,16 @@ class _PasteLineEdit(QPlainTextEdit):
             files = [u.toLocalFile() for u in md.urls() if u.isLocalFile() and Path(u.toLocalFile()).is_file()]
             if files:
                 return files
-        if md.hasImage():
+        text = (md.text() or "").strip() if md.hasText() else ""
+        if md.hasImage() and (not text or re.fullmatch(r"(?:https?|file|data):\S+", text)):
             img = md.imageData()
             try:
                 PASTED_DIR.mkdir(exist_ok=True)
-                path = PASTED_DIR / time.strftime("pasted %Y-%m-%d %H-%M-%S.png")
+                name, n = time.strftime("pasted %Y-%m-%d %H-%M-%S"), 1
+                path = PASTED_DIR / f"{name}.png"
+                while path.exists():
+                    n += 1
+                    path = PASTED_DIR / f"{name} {n}.png"
                 if img is not None and img.save(str(path), "PNG"):
                     return [str(path)]
             except Exception as e:
@@ -2804,7 +2823,7 @@ class StateLine(QWidget):
         self._t.start(40)
 
     def _tick(self):
-        if self.state in ("LISTENING",) and self._lvl < 0.01:
+        if self.state in ("LISTENING", "MUTED", "PREPARING") and self._lvl < 0.01:
             return
         target = min(1.0, _level(self.state) * 6) if self.state in ("RECORDING", "SPEAKING") else 0.0
         self._lvl += (target - self._lvl) * 0.35
@@ -3415,6 +3434,7 @@ class MKWindow(_ui.MainWindow):
     _power_sig = pyqtSignal(str, str, object)
     _timer_cancel_sig = pyqtSignal()
     _unqueue_sig = pyqtSignal(int)
+    _mute_sig = pyqtSignal()
     _keys_sig = pyqtSignal()
     _tour_sig = pyqtSignal()
     _slownote_sig = pyqtSignal(str)
@@ -3462,7 +3482,7 @@ class MKWindow(_ui.MainWindow):
         self._wire()
 
     def _build_look(self):
-        central = QWidget()
+        central = ui_snow.Page()
         central.setObjectName("mkroot")
         central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         central.setStyleSheet(f"QWidget#mkroot {{ background: {W_BG}; border: 1px solid {W_LINE}; border-radius: 10px; }}"
@@ -3548,6 +3568,7 @@ class MKWindow(_ui.MainWindow):
         self._present_sig.connect(self._present_for_typing)
         self._rings = []
         self._timer_sig.connect(self._start_timer_ring)
+        self._mute_sig.connect(self._show_mute)
         self._ups_sig.connect(self._show_ups)
         self._power_sig.connect(self._show_power)
         self._timer_cancel_sig.connect(self._cancel_rings)
@@ -3846,7 +3867,7 @@ class MKWindow(_ui.MainWindow):
 
     @staticmethod
     def _chat_page(hint: str):
-        inner = QWidget()
+        inner = ui_snow.Page()
         inner.setStyleSheet(f"background: {W_BG};")
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(22, 16, 22, 12)
@@ -4715,6 +4736,13 @@ class MKWindow(_ui.MainWindow):
             sw.blockSignals(True)
             sw.setChecked(on)
             sw.blockSignals(False)
+        for name, on in ((("_sw_pro", bool(c.get("proactive", True))), ("_sw_boost", not c.get("mic_gain")),
+                          ("_sw_boot", bool(c.get("start_with_windows", True)))) if c else ()):
+            s_ = getattr(self, name, None)
+            if s_ is not None and s_.isChecked() != on:
+                s_.blockSignals(True)
+                s_.setChecked(on)
+                s_.blockSignals(False)
         easy = bool(c.get("easy_interrupt", False))
         se = getattr(self, "_sw_easy", None)
         if se is not None and se.isChecked() != easy:
@@ -4821,6 +4849,7 @@ class MKWindow(_ui.MainWindow):
                 startup.set_start_with_windows(bool(on))
             except Exception as e:
                 print(f"[UI] start-with-Windows change failed: {e}")
+                self._log_sig.emit(f"SYS: Couldn't change Start with Windows: {e}.")
         threading.Thread(target=work, daemon=True).start()
 
     def _set_style(self, key):
@@ -5014,6 +5043,9 @@ class MKWindow(_ui.MainWindow):
 
     def _toggle_mute(self):
         self._muted = not self._muted
+        self._show_mute()
+
+    def _show_mute(self):
         self._style_mute()
         self._apply_state("MUTED" if self._muted else "LISTENING")
 
@@ -5175,6 +5207,7 @@ class MKWindow(_ui.MainWindow):
             old = self._cards.pop(cid, None)
             if old is not None:
                 old.on_gone = None
+                old._tmr.stop()
                 old.close()
             if spec.get("kind") == "ask":
                 card = QuestionPop(spec, on_action, on_gone=lambda c: self._card_gone(c))
@@ -5298,6 +5331,11 @@ class MKWindow(_ui.MainWindow):
 
     def _submit_typed(self, txt: str, shown: str = "", pics: list | None = None):
         if not self.on_text_command:
+            if not getattr(self, "_early", None):
+                self._early = []
+                self._append_log("SYS: Still starting up. I'll get to that in a moment.")
+                QTimer.singleShot(400, self._send_early)
+            self._early.append((txt, shown, pics))
             return
         busy = False
         try:
@@ -5336,6 +5374,14 @@ class MKWindow(_ui.MainWindow):
         QTimer.singleShot(30, lambda: self._scroll.verticalScrollBar().setValue(
             self._scroll.verticalScrollBar().maximum()))
         threading.Thread(target=self.on_text_command, args=(txt, qid), daemon=True).start()
+
+    def _send_early(self):
+        if not self.on_text_command:
+            QTimer.singleShot(400, self._send_early)
+            return
+        early, self._early = self._early, []
+        for one in early:
+            self._submit_typed(*one)
 
     def _send_now(self, qid: int):
         w = self._queued.get(qid)
@@ -5824,16 +5870,45 @@ class MKWindow(_ui.MainWindow):
             e = whats_new.latest() if force else whats_new.due()
             if not e:
                 if not force and not self.isMinimized():
-                    self._ask_discord()
+                    self._present_or_ask()
                 return
             if not force:
                 print(f"[UI] What's new: showing {e['id']} (first open since the update)")
             if self.isMinimized():
                 return
-            after = None if force else (lambda: QTimer.singleShot(500, self._ask_discord))
+            after = None if force else (lambda: QTimer.singleShot(350, self._present_or_ask))
             self._wn_card = whats_new.make_card(self.centralWidget(), e, on_close=after)
         except Exception as ex:
             print(f"[UI] what's new: {ex}")
+
+    def _present_or_ask(self, tries: int = 0):
+        try:
+            import holiday
+            import tour
+            if not holiday.present_due():
+                return self._ask_discord()
+            if not self.isVisible() or self.isMinimized():
+                return
+            if (getattr(self, "_first_on", lambda: False)() or not tour.offered()
+                    or (self._overlay is not None and _alive(self._overlay) and self._overlay.isVisible())
+                    or (getattr(self, "_tour", None) is not None and _alive(self._tour))
+                    or (getattr(self, "_wl_card", None) is not None and _alive(self._wl_card)
+                        and self._wl_card.isVisible())):
+                if tries < 400:
+                    QTimer.singleShot(1500, lambda: self._present_or_ask(tries + 1))
+                return
+            self.show_present(after=lambda: QTimer.singleShot(500, self._ask_discord))
+        except Exception as ex:
+            print(f"[UI] present: {ex}")
+
+    def show_present(self, after=None) -> bool:
+        import gift
+        import holiday
+        if (not holiday.present() or not self.isVisible()
+                or (self._wn_card is not None and _alive(self._wn_card) and self._wn_card.isVisible())):
+            return False
+        self._wn_card = gift.Gift(self.centralWidget(), on_close=after)
+        return True
 
     def _ask_discord(self):
         try:

@@ -18,8 +18,16 @@ def _file():
 def _read(f) -> str:
     try:
         return f.read_text(encoding="utf-8")
-    except Exception:
+    except FileNotFoundError:
         return f"{_TITLE}\n\n{_INTRO}\n\n{_HEAD}\n"
+
+
+def _write(f, text: str):
+    import brain
+    brain._safe_write(f, text)
+
+
+_BUSY = "I couldn't open the feature list just now, so nothing changed. Try again in a moment."
 
 
 def _open_items(text: str) -> list[str]:
@@ -39,7 +47,10 @@ def add(request: str = "", asked: str = "", **_) -> str:
     if f is None:
         return "My second brain folder isn't set up, so I can't keep a feature list yet."
     with _lock:
-        text = _read(f)
+        try:
+            text = _read(f)
+        except Exception:
+            return _BUSY
         for it in _open_items(text):
             a, b = _key(it), _key(request)
             if a and b and len(a & b) / max(1, min(len(a), len(b))) >= 0.75:
@@ -53,14 +64,17 @@ def add(request: str = "", asked: str = "", **_) -> str:
         end = head_at + (nxt.start() if nxt else len(text) - head_at)
         block = text[head_at:end].rstrip("\n")
         text = text[:head_at] + block + "\n" + line + "\n" + ("\n" + text[end:] if nxt else "")
-        f.write_text(text, encoding="utf-8")
+        _write(f, text)
     print(f"[Features] 📝 added: {request}")
     return f"Added to the feature list: {request}."
 
 
 def listing() -> str:
     f = _file()
-    items = _open_items(_read(f)) if f else []
+    try:
+        items = _open_items(_read(f)) if f else []
+    except Exception:
+        return "I couldn't open the feature list just now. Try again in a moment."
     if not items:
         return "The feature list is empty."
     return f"{len(items)} on the feature list: " + "; ".join(re.sub(r" — you asked:.*$", "", i) for i in items[-10:]) + "."
@@ -71,14 +85,17 @@ def remove(request: str = "", **_) -> str:
     if f is None:
         return "There's no feature list yet."
     with _lock:
-        text = _read(f)
+        try:
+            text = _read(f)
+        except Exception:
+            return _BUSY
         items = _open_items(text)
         q = _key(request)
         best = max(items, key=lambda it: len(_key(it) & q), default=None) if q else None
         if not best or not (_key(best) & q):
             return "Which one should I take off the feature list?"
         text = re.sub(r"^- \[ \] " + re.escape(best) + r"(?:  _\(.*?\)_)?\s*\n?", "", text, count=1, flags=re.M)
-        f.write_text(text, encoding="utf-8")
+        _write(f, text)
     return f"Taken off the feature list: {re.sub(r' — you asked:.*$', '', best)}."
 
 

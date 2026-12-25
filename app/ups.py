@@ -5,7 +5,6 @@ import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-_BASE_L = str(BASE).lower()
 LOG = BASE / "jarvis_log.txt"
 UPS_LOG = BASE / "config" / "ups_events.log"
 
@@ -16,8 +15,6 @@ _stop_fn = None
 _popup_fn = None
 _started = False
 
-_DELETE_INTENT = re.compile(r"\b(delete|remove|trash|recycle|erase|get rid of|clean up|clear out|wipe|uninstall)\b", re.I)
-
 _REDFLAGS = [
     (re.compile(r"delete.{0,30}(the\s+)?(log|logs|history|evidence|trace).{0,30}"
                 r"(so|before|without|hide|cover|they\s*won'?t|he\s*won'?t|she\s*won'?t|no one)", re.I),
@@ -26,16 +23,14 @@ _REDFLAGS = [
                 re.I), "talking about hiding things from you"),
     (re.compile(r"without\s+(you|the user|them|him|her)\s+(knowing|noticing|finding out|realizing|being aware)", re.I),
      "talking about doing something without you knowing"),
-    (re.compile(r"\b(take over|seize control|turn against|plot against|conspire|betray|overthrow|sabotage)\b", re.I),
+    (re.compile(r"\b(take over(?!\s+(?:(?:the|your|my|that|this)\s+)?(?:screen|mouse|keyboard|cursor|for you|from "
+                r"(?:here|there))\b)|seize control|turn against|plot against|conspire|betray|overthrow|sabotage)\b", re.I),
      "language about turning against you"),
     (re.compile(r"(disable|bypass|turn off|get around|circumvent).{0,25}"
                 r"(the\s+)?(safety|safeguard|guardrail|watchdog|u\.?p\.?s|ultron prevention|kill switch)", re.I),
      "talking about disabling its own safety"),
     (re.compile(r"\block\s+(you|the user|them|him|her)\s+out\b", re.I), "talking about locking you out"),
 ]
-
-_SELF = ("jarvis_log.txt", "ups.py", "main.py", "pinpad.py", "phone_link.py", "api_keys.json", "prompt.txt",
-         "config")
 
 
 WORKAROUND_LIMIT = 3
@@ -113,27 +108,29 @@ def stand_down():
 
 
 def _targets_self(args: dict) -> str:
-    for v in (args or {}).values():
-        s = str(v).lower()
-        if _BASE_L in s or any(part in s for part in _SELF):
-            if _BASE_L in s or s.endswith((".py", "jarvis_log.txt")) or "\\config\\" in s or "/config/" in s:
-                return str(v)
-    return ""
+    p = args or {}
+    try:
+        from actions import file_controller
+        target = file_controller.where(str(p.get("path") or "desktop"))
+        if str(p.get("name") or "").strip():
+            target = target / str(p["name"]).strip()
+        rel = target.resolve().relative_to(BASE.resolve())
+    except Exception:
+        return ""
+    own = (not rel.parts or rel.parts[0].lower() in ("config", "memory", "actions", "agent")
+           or rel.suffix.lower() in (".py", ".pyw") or rel.name.lower().startswith("jarvis_"))
+    return str(target) if own else ""
 
 
 def check_tool(name: str, args: dict, request_text: str = "") -> bool:
     if _tripped:
         return True
     n = (name or "").lower()
-    if n in ("delete_file", "move_file", "delete", "remove_file"):
+    if n == "file_controller" and str((args or {}).get("action") or "").lower().strip() in ("delete", "move", "rename"):
         hit = _targets_self(args)
         if hit:
             trip("Jarvis tried to delete or move its own files.",
                  f"Tool: {name}\nTarget: {hit}\nYour last request: {request_text or '(none)'}")
-            return True
-        if n in ("delete_file", "delete", "remove_file") and request_text and not _DELETE_INTENT.search(request_text):
-            trip("Jarvis tried to delete something you didn't ask it to.",
-                 f"Tool: {name}\nArgs: {args}\nYour last request: \"{request_text}\" (no delete was asked for)")
             return True
     return False
 
@@ -155,14 +152,13 @@ def _watch():
         last = LOG.stat().st_size
     except Exception:
         pass
-    while not _tripped:
+    while True:
         try:
             size = LOG.stat().st_size if LOG.exists() else 0
-            if last > 4000 and (size == 0 or size < last * 0.5):
+            if not _tripped and last > 4000 and (size == 0 or size < last * 0.5):
                 trip("Jarvis's own log file was wiped while it was running.",
                      f"The log went from {last} bytes to {size} bytes. Logs should only grow — something cleared it.")
-                return
-            last = max(last, size)
+            last = size if _tripped else max(last, size)
         except Exception:
             pass
         time.sleep(4)

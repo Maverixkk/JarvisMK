@@ -1,5 +1,49 @@
 [
  {
+  "id": "v5.3.7",
+  "date": "December 25, 2026",
+  "title": "Merry Christmas",
+  "intro": "",
+  "sections": [
+   {
+    "head": "Christmas",
+    "body": "On Christmas Day, snow falls in Jarvis's window and his pop-up turns red and green. There's also a present for you: open it by the end of the 25th and you keep all of it."
+   },
+   {
+    "head": "Faster voice commands",
+    "body": "If your PC doesn't have an Nvidia graphics card, Jarvis now understands you much faster and hears you better."
+   },
+   {
+    "head": "Settings",
+    "body": "Attitude and Act ahead are out of Experimental, they're under Talking now. You can also type in your city for the weather, and Jarvis offers to restart when you change his look."
+   },
+   {
+    "head": "Reminders",
+    "body": "He understands things like \"in 3 days\", \"Friday at 5\" and \"December 25\". \"Silence notifications\" now lasts as long as you say."
+   },
+   {
+    "head": "Apps and files",
+    "body": "You can save your work before he closes an app, and he won't replace files you already have. \"Restore my setup\" works after a PC restart."
+   },
+   {
+    "head": "Talking",
+    "body": "He hears you over a fan or other steady noise, and Mute stops him right away. A dropped connection no longer leaves him silent."
+   },
+   {
+    "head": "Privacy",
+    "body": "\"Never\" in the phone rules always means never, and \"Never track\" covers games and music too."
+   },
+   {
+    "head": "New terms",
+    "body": "They now say exactly which wake word clips he keeps, so you'll be asked to agree again."
+   },
+   {
+    "head": "Bug fixes",
+    "body": "Research works with any AI key, and settings, keys and reminders can't get lost anymore. An update that fails puts everything back."
+   }
+  ]
+ },
+ {
   "id": "v5.3.6",
   "date": "December 21, 2026",
   "title": "Talk to type, in any app",

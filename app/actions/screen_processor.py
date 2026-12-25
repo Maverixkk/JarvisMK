@@ -131,13 +131,15 @@ def _camera_index(cv2) -> int:
         except (TypeError, ValueError):
             pass
     print("[Camera] no webcam chosen yet; looking for one...")
-    found = 0
+    found = None
     for index in range(6):
         frame = _frame(cv2, index, 5)
         if frame is not None and frame.mean() > 5:
             found = index
             print(f"[Camera] using webcam {index}")
             break
+    if found is None:
+        return 0
     try:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
         cfg["camera_index"] = found

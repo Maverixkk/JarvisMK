@@ -15,6 +15,9 @@ SKIP_FOLDERS = {"_Archive", "Daily", "Review", ".obsidian", ".trash"}
 NOTE_CHARS = 900
 
 _lock = threading.Lock()
+_model_lock = threading.Lock()
+_notes = {}
+_no_install_until = [0.0]
 _state = {"model": None, "items": [], "vecs": None, "ready": False, "building": False, "failed": "",
           "installing": False, "built_at": 0.0}
 
@@ -37,12 +40,20 @@ def _install():
 
 
 def _model():
+    with _model_lock:
+        return _load_model()
+
+
+def _load_model():
     if _state["model"] is not None:
         return _state["model"]
     try:
         from fastembed import TextEmbedding
     except ImportError:
+        if threading.current_thread().name != "memory-vectors" or time.time() < _no_install_until[0]:
+            raise RuntimeError("the meaning-search library isn't installed yet")
         if not _install():
+            _no_install_until[0] = time.time() + 3600
             raise RuntimeError("fastembed couldn't be installed")
         import importlib
         importlib.invalidate_caches()
@@ -77,8 +88,9 @@ def _clean(text: str) -> str:
 
 
 def _items() -> list[dict]:
+    global _notes
     import brain
-    out = []
+    out, notes = [], {}
     try:
         for sec, lines in (brain.sections() or {}).items():
             for line in lines:
@@ -95,16 +107,25 @@ def _items() -> list[dict]:
             if set(rel.parts[:-1]) & SKIP_FOLDERS or rel.name == "Jarvis Memory.md":
                 continue
             try:
-                body = _clean(p.read_text(encoding="utf-8", errors="ignore"))
+                st = p.stat()
+                sig, key = (st.st_mtime_ns, st.st_size), str(p)
+                had = _notes.get(key)
+                if had and had[0] == sig:
+                    item = had[1]
+                else:
+                    body = _clean(p.read_text(encoding="utf-8", errors="ignore"))
+                    folder = rel.parts[0] if len(rel.parts) > 1 else ""
+                    item = {"id": f"note:{rel.as_posix()}", "kind": "note", "section": folder, "title": p.stem,
+                            "text": f"{p.stem}\n{body}"[:NOTE_CHARS]} if body else None
             except Exception:
                 continue
-            if not body:
-                continue
-            folder = rel.parts[0] if len(rel.parts) > 1 else ""
-            out.append({"id": f"note:{rel.as_posix()}", "kind": "note", "section": folder, "title": p.stem,
-                        "text": f"{p.stem}\n{body}"[:NOTE_CHARS]})
+            notes[key] = (sig, item)
+            if item:
+                out.append(item)
+    _notes = notes
     for it in out:
-        it["h"] = hashlib.sha1(it["text"].encode("utf-8")).hexdigest()
+        if "h" not in it:
+            it["h"] = hashlib.sha1(it["text"].encode("utf-8")).hexdigest()
     return out
 
 

@@ -76,6 +76,12 @@ def _load_playlists(sp):
     return found
 
 
+def _playlists_for(sp, q: str) -> dict:
+    if _playlists and (not q or any(q in n for n in _playlists)):
+        return _playlists
+    return _load_playlists(sp)
+
+
 def _device(sp) -> str:
     import platform
     here = platform.node().lower()
@@ -295,16 +301,16 @@ def spotify(parameters: dict, player=None, **_) -> str:
                 return f"Added {name} to your Liked Songs, sir."
             except Exception as e:
                 return f"Couldn't add it to your Liked Songs, sir: {e}"
-        names = _playlists or _load_playlists(sp)
+        names = _playlists_for(sp, dest)
         match = dest if dest in names else next((n for n in names if dest in n), None) or             (difflib.get_close_matches(dest, list(names), n=1, cutoff=0.6) or [None])[0]
         if not match:
             return f"No playlist like '{query}', sir. Your playlists: {', '.join(list(names)[:40])}"
         pid = names[match].split(":")[-1]
         try:
             existing = set()
-            res = sp.playlist_items(pid, fields="items.track.uri,next", limit=100)
+            res = sp.playlist_items(pid, fields="items(track(uri),item(uri)),next", limit=100)
             while res:
-                existing |= {(it.get("track") or {}).get("uri") for it in res.get("items", [])}
+                existing |= {(it.get("track") or it.get("item") or {}).get("uri") for it in res.get("items", [])}
                 res = sp.next(res) if res.get("next") else None
             if uri in existing:
                 return f"{name} is already in '{match}', sir."
@@ -329,7 +335,10 @@ def spotify(parameters: dict, player=None, **_) -> str:
             pass
     _last_play.update(key=key, at=time.time())
     if p.get("shuffle") is not None:
-        sp.shuffle(bool(p["shuffle"]), device_id=dev)
+        try:
+            sp.shuffle(bool(p["shuffle"]), device_id=dev)
+        except Exception as e:
+            print(f"[Spotify] couldn't set shuffle yet: {e}")
     q = query.lower().strip()
     if re.fullmatch(r"(my )?(liked|like|likes|life|saved|favou?rites?)( songs?| music| tracks?)?", q):
         ok = False
@@ -350,7 +359,10 @@ def spotify(parameters: dict, player=None, **_) -> str:
         if not ok:
             return "Spotify didn't start your Liked Songs, sir."
         if p.get("shuffle"):
-            sp.shuffle(True, device_id=dev)
+            try:
+                sp.shuffle(True, device_id=dev)
+            except Exception as e:
+                print(f"[Spotify] couldn't set shuffle: {e}")
         return "Playing your Liked Songs."
     asked, taught = query, ""
     if kind in ("my_playlist", "playlist") and q:
@@ -365,7 +377,7 @@ def spotify(parameters: dict, player=None, **_) -> str:
         else:
             taught = ""
     if kind in ("my_playlist", "playlist"):
-        names = list(_playlists or _load_playlists(sp))
+        names = list(_playlists_for(sp, q))
         if q in ("", "random", "any", "a random one", "random playlist", "something", "anything"):
             pick = random.choice(names) if names else None
             if not pick:

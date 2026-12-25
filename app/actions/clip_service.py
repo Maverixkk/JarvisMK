@@ -31,10 +31,17 @@ def _set_cfg(key, value):
     p = BASE / "config" / "api_keys.json"
     try:
         c = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(c, dict) or not c:
+            return
         c[key] = value
-        p.write_text(json.dumps(c, indent=4), encoding="utf-8")
+        tmp = p.with_name(f"{p.name}.clip{os.getpid()}")
+        tmp.write_text(json.dumps(c, indent=4), encoding="utf-8")
+        os.replace(tmp, p)
     except Exception:
-        pass
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
 
 
 FPS = int(_cfg("clip_fps", 60))

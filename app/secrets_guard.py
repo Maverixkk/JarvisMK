@@ -113,7 +113,8 @@ def scan(path, secrets: list[str] | None = None) -> list[str]:
             continue
         try:
             data = p.read_bytes()
-        except Exception:
+        except Exception as e:
+            hits.append(f"{p.relative_to(path)}: couldn't be read, so it wasn't checked ({type(e).__name__})")
             continue
         hits += _check_one(str(p.relative_to(path)), data, sec)
     return hits

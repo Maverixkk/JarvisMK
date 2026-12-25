@@ -1,8 +1,28 @@
 import ctypes
 import time
 from ctypes import wintypes
+from pathlib import Path
 
 u32 = ctypes.windll.user32
+
+
+_PLACES = {"desktop": 0x10, "documents": 0x05, "pictures": 0x27, "music": 0x0D, "videos": 0x0E}
+
+
+def folder(name: str) -> Path:
+    name = name.lower()
+    try:
+        buf = ctypes.create_unicode_buffer(260)
+        if name in _PLACES and ctypes.windll.shell32.SHGetFolderPathW(None, _PLACES[name], None, 0, buf) == 0 and buf.value:
+            return Path(buf.value)
+        if name == "downloads":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders") as k:
+                return Path(winreg.QueryValueEx(k, "{374DE290-123F-4565-9164-39C4925E467B}")[0])
+    except Exception:
+        pass
+    return Path.home() / name.capitalize()
 
 
 def procs(attrs: list[str]) -> list:

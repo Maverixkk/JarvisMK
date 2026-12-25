@@ -120,9 +120,16 @@ def expired() -> bool:
     return _state["on"] and time.time() - _state["last"] > IDLE_OFF
 
 
-def accept(text: str, audio=None) -> str | None:
+_ANSWER = re.compile(r"\b(?:yeah|yep|yea|ok|okay|right|alright|mhm|cool|nice)\b", re.I)
+
+
+def filler(t: str, answering: bool = False) -> bool:
+    return bool(FILLER.fullmatch(t)) and not (answering and _ANSWER.search(t))
+
+
+def accept(text: str, audio=None, answering: bool = False) -> str | None:
     t = " ".join((text or "").split()).strip()
-    if not t or FILLER.fullmatch(t):
+    if not t or filler(t, answering):
         return None
     if _state["voice_only"] and audio is not None:
         try:

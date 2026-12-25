@@ -70,6 +70,39 @@ def _city() -> str:
     return ""
 
 
+def home_name() -> str:
+    c = _read(CFG)
+    return c.get("home_city") or (c.get("home_coords") or {}).get("name") or ""
+
+
+def set_home(city: str) -> str:
+    city = re.sub(r"\s+", " ", city or "").strip(" .!?,")
+    d = json.loads(CFG.read_text(encoding="utf-8"))
+    if not city:
+        d.pop("home_city", None)
+        d.pop("home_coords", None)
+        line = "Cleared, sir. I'll go by your internet connection."
+    else:
+        from actions import weather_report as wr
+        try:
+            place = wr._place(city)
+        except Exception as e:
+            print(f"[Weather] city lookup: {e}")
+            return "NOT SAVED: I couldn't look that up. Check your internet and try again."
+        if not place:
+            return f"NOT SAVED: I couldn't find {city}. Try it with the state or country."
+        lat, lon, name = place
+        d["home_city"], d["home_coords"] = name, {"lat": lat, "lon": lon, "name": name}
+        line = f"Got it, sir. Weather for {name} from now on."
+    CFG.write_text(json.dumps(d, indent=4), encoding="utf-8")
+    try:
+        import everyday
+        everyday._WX_CACHE.update(at=0.0, data=None)
+    except Exception:
+        pass
+    return line
+
+
 def _coords():
     import requests
     cfg_all = _read(CFG)
@@ -78,12 +111,12 @@ def _coords():
         return {"lat": c["lat"], "lon": c["lon"], "name": c.get("name") or cfg_all.get("home_city", "home")}
     cfg = _read(STATE)
     city = _city()
-    if cfg.get("coords") and cfg.get("coords_for") == city:
+    key = f"{city} #2"
+    if cfg.get("coords") and cfg.get("coords_for") == key:
         return cfg["coords"]
-    lat = lon = name = None
+    lat = lon = name = best = None
     if city:
         place, _, region = (p.strip() for p in city.partition(","))
-        best = None
         for q in dict.fromkeys([place, re.sub(r"^St\.?\s", "Saint ", place), re.sub(r"^Saint\s", "St. ", place)]):
             try:
                 res = requests.get("https://geocoding-api.open-meteo.com/v1/search",
@@ -92,8 +125,13 @@ def _coords():
                 continue
             hits = res.get("results") or []
             if region:
-                hits = [h for h in hits if region.lower() in
-                        f"{h.get('admin1', '')} {h.get('country', '')} {h.get('country_code', '')}".lower()]
+                from actions import weather_report as wr
+                r = region.lower().rstrip(".")
+                state = wr._STATES.get(r, r)
+                hits = [h for h in hits if (h.get("admin1") or "").lower() == state] or \
+                       [h for h in hits if (h.get("country_code") or "").lower() == wr._COUNTRIES.get(r, r)] or \
+                       [h for h in hits if len(r) > 2 and
+                        r in f"{h.get('admin1', '')} {h.get('country', '')}".lower()]
             if hits:
                 best = hits[0]
                 break
@@ -108,9 +146,11 @@ def _coords():
     if lat is None:
         return None
     coords = {"lat": lat, "lon": lon, "name": name}
+    if city and not best:
+        return coords
     with _lock:
         st = _read(STATE)
-        st["coords"], st["coords_for"] = coords, city
+        st["coords"], st["coords_for"] = coords, key
         _write(STATE, st)
     return coords
 
@@ -126,7 +166,9 @@ def weather() -> dict | None:
         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m,is_day",
         "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,sunset",
     }).json()
-    cur, day = r.get("current", {}), r.get("daily", {})
+    cur, day = r.get("current") or {}, r.get("daily") or {}
+    if cur.get("temperature_2m") is None:
+        return None
     first = lambda k: (day.get(k) or [None])[0]
     return {
         "place": c.get("name"),

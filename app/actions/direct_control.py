@@ -12,6 +12,7 @@ from pathlib import Path
 
 import psutil
 
+from actions import winutil
 from actions.winutil import procs
 
 _NO_WINDOW = 0x08000000
@@ -116,8 +117,8 @@ _LOCAL = os.environ.get("LOCALAPPDATA", "")
 FOLDERS = {
     "appdata": os.environ.get("APPDATA", ""), "app data": os.environ.get("APPDATA", ""), "roaming": os.environ.get("APPDATA", ""),
     "local appdata": _LOCAL, "local app data": _LOCAL, "temp": os.environ.get("TEMP", ""), "temp files": os.environ.get("TEMP", ""),
-    "screenshots": str(Path.home() / "Pictures" / "Screenshots"), "captures": str(Path.home() / "Videos" / "Captures"),
-    "xbox captures": str(Path.home() / "Videos" / "Captures"),
+    "screenshots": str(winutil.folder("pictures") / "Screenshots"), "captures": str(winutil.folder("videos") / "Captures"),
+    "xbox captures": str(winutil.folder("videos") / "Captures"),
     "program files": os.environ.get("ProgramFiles", r"C:\Program Files"),
     "program files x86": os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
     "recent files": "shell:recent", "recent": "shell:recent", "startup": "shell:startup",
@@ -390,10 +391,11 @@ def _is_jarvis_dir(path: str, name: str) -> bool:
         os.path.join(path, "main.py"))
 
 
-def _walk_shortcuts(root: Path, found: dict):
+def _walk_shortcuts(root: Path, found: dict, deep: int = 99):
     lnk, url = {}, {}
+    top = len(root.parts)
     for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: None):
-        dirnames[:] = [d for d in dirnames if d.lower() not in _SKIP_DIRS
+        dirnames[:] = [d for d in dirnames if len(Path(dirpath).parts) - top < deep and d.lower() not in _SKIP_DIRS
                        and not _is_jarvis_dir(os.path.join(dirpath, d), d)]
         for f in filenames:
             stem, ext = os.path.splitext(f)
@@ -411,12 +413,16 @@ def _start_menu_shortcuts() -> dict[str, str]:
     if _shortcut_cache["found"] and time.time() - _shortcut_cache["at"] < _SHORTCUT_TTL:
         return _shortcut_cache["found"]
     found = {}
-    for root in (Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
-                 Path(os.environ.get("PROGRAMDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
-                 Path.home() / "Desktop", Path(os.environ.get("PUBLIC", "")) / "Desktop"):
+    desktop = winutil.folder("desktop")
+    roots = [(Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs", 99),
+             (Path(os.environ.get("PROGRAMDATA", "")) / "Microsoft/Windows/Start Menu/Programs", 99),
+             (desktop, 2), (Path(os.environ.get("PUBLIC", "")) / "Desktop", 99)]
+    if desktop != Path.home() / "Desktop":
+        roots.append((Path.home() / "Desktop", 99))
+    for root, deep in roots:
         try:
             if root.is_dir():
-                _walk_shortcuts(root, found)
+                _walk_shortcuts(root, found, deep)
         except Exception:
             continue
     _shortcut_cache.update(at=time.time(), found=found)
@@ -762,6 +768,7 @@ _HELPERS = {
 _PROTECTED = _CRITICAL | set(_ASK_FIRST) | _HELPERS
 
 
+STILL_OPEN = "still open"
 CHECK_END = "Still go ahead?"
 
 
@@ -991,6 +998,38 @@ def _browser_name(stem: str, by_stem: dict) -> str:
     return _BROWSER_NAMES.get(stem, stem)
 
 
+def _ask_to_close(targets) -> bool:
+    from actions import pc_files
+    skip = pc_files._SAFE_TO_FORCE | {"explorer"}
+    pids = set()
+    for p in targets:
+        try:
+            exe = (p.exe() or "").lower()
+        except psutil.Error:
+            exe = ""
+        if "\\steamapps\\common\\" not in exe and "\\epic games\\" not in exe:
+            pids.add(p.pid)
+    pids -= {p.pid for p in targets if _stem(_name_of(p)) in skip}
+
+    def open_now():
+        return [w for w in pc_files._visible_windows() if w[1] in pids and w[3] not in pc_files._SHELL_CLASSES]
+    for w in open_now() if pids else []:
+        ctypes.windll.user32.PostMessageW(w[0], 0x0010, 0, 0)
+    end = time.time() + 4
+    while pids and open_now():
+        if time.time() > end:
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def _name_of(p) -> str:
+    try:
+        return p.name()
+    except psutil.Error:
+        return ""
+
+
 def close_app(app_name: str = "", force: bool = False, confirmed: bool = False, tabs: bool = True, **_):
     if tabs and re.search(r"\stabs?$", app_name.strip(), re.I):
         bare = re.sub(r"(?i)\s+tabs?$", "", app_name.strip())
@@ -1019,15 +1058,18 @@ def close_app(app_name: str = "", force: bool = False, confirmed: bool = False, 
 
     targets = [p for s in choice for p, _ in by_stem[s]]
     exes = _exes_of(targets)
+    names = pretty or ", ".join(choice)
+    if not force and _ask_to_close(targets):
+        return (f"{names} is {STILL_OPEN}, probably to ask about saving something. Answer it there, or say "
+                f"'force close {app_name}' to end it without saving.")
     for p in targets:
         try:
             p.kill() if force else p.terminate()
         except psutil.Error:
             pass
     gone, alive = psutil.wait_procs(targets, timeout=4)
-    names = pretty or ", ".join(choice)
     if alive and not force:
-        return f"Asked {names} to close, but it's still running. Say 'force close {app_name}' to kill it."
+        return f"Asked {names} to close, but it's {STILL_OPEN}. Say 'force close {app_name}' to kill it."
     _undo_note(exes, names)
     return f"Closed {names}."
 
@@ -1707,7 +1749,7 @@ def open_target(target: str = "", **_):
     folders = {"downloads": "Downloads", "documents": "Documents", "desktop": "Desktop",
                "pictures": "Pictures", "music": "Music", "videos": "Videos"}
     if t.lower() in folders:
-        path = Path.home() / folders[t.lower()]
+        path = winutil.folder(t)
         os.startfile(str(path)); return f"Opened {path}."
     if t.startswith("ms-settings:"):
         os.startfile(t); return f"Opened {t}."
@@ -2005,7 +2047,7 @@ def keyboard(text: str = "", keys: str = "", press_enter: bool = False, **_):
 
 
 TOOLS = {
-    "open_app": open_app, "find_installed_apps": find_installed_apps, "close_app": lambda app_name="", **_: close_app(app_name=app_name),
+    "open_app": open_app, "find_installed_apps": find_installed_apps, "close_app": lambda app_name="", confirmed=False, **_: close_app(app_name=app_name, confirmed=confirmed is True),
     "running_apps": running_apps,
     "window": window, "volume": volume, "media": media, "brightness": brightness,
     "system_status": system_status, "power": power, "open_target": open_target, "theme": theme,

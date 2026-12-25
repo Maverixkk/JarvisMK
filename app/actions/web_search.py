@@ -41,7 +41,8 @@ def _page_text(url: str, limit: int = 6000) -> str:
     try:
         import requests
         from bs4 import BeautifulSoup
-        html = requests.get(url, timeout=10, headers=_UA).text
+        r = requests.get(url, timeout=10, headers=_UA)
+        html = r.text if "charset" in r.headers.get("Content-Type", "").lower() else r.content
         soup = BeautifulSoup(html, "html.parser")
         for junk in soup(["script", "style", "nav", "footer", "header", "aside", "form", "noscript"]):
             junk.decompose()

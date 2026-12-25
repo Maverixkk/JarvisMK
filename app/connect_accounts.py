@@ -11,6 +11,8 @@ from PyQt6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QGrid
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
+import keyvault
+keyvault.install()
 CFG = BASE / "config" / "api_keys.json"
 REGIONS = [("Western America (most US accounts)", "us"), ("Eastern America", "us-e"), ("Central Europe", "eu"),
            ("Western Europe", "eu-w"), ("India", "in"), ("China", "cn")]

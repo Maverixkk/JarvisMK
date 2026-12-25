@@ -148,7 +148,14 @@ class ProfilesPanel(QWidget):
         for r in rows:
             lay.addWidget(_Row(r, self._pick, self._username if r["name"] == "roblox_dev" else None))
         lay.addStretch()
+        bar = self.scroll.verticalScrollBar()
+        at = bar.value()
+        old = self.scroll.takeWidget()
         self.scroll.setWidget(holder)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
+            QTimer.singleShot(0, lambda: bar.setValue(at))
         on = sum(1 for r in rows if r["on"])
         self.status.setText(f"{on} of {len(rows)} on")
 

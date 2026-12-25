@@ -71,19 +71,21 @@ def run(args, on_line=None, timeout=3600) -> int:
     p = subprocess.Popen([str(a) for a in args], cwd=str(APP), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                          creationflags=NO_WINDOW, env=_clean_env())
-    end = time.time() + timeout
-    for line in p.stdout:
-        line = line.rstrip()
-        if line:
-            log(line)
-            if "OPENSSL_Applink" in line:
-                SSL_CLASH[0] = True
-            if on_line:
-                on_line(line)
-        if time.time() > end:
-            p.kill()
-            break
-    return p.wait()
+    stuck = threading.Timer(timeout, p.kill)
+    stuck.daemon = True
+    stuck.start()
+    try:
+        for line in p.stdout:
+            line = line.rstrip()
+            if line:
+                log(line)
+                if "OPENSSL_Applink" in line:
+                    SSL_CLASH[0] = True
+                if on_line:
+                    on_line(line)
+        return p.wait()
+    finally:
+        stuck.cancel()
 
 
 SSL_CLASH = [False]
@@ -266,22 +268,42 @@ def _providers():
         return None
 
 
+def _read_cfg() -> dict:
+    for last in (False,) * 9 + (True,):
+        try:
+            d = json.loads(CFG.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            shutil.copy2(CFG, CFG.with_name("api_keys.broken.json"))
+            log("the settings file was damaged: kept as api_keys.broken.json")
+            return {}
+        except OSError:
+            if last:
+                raise
+            time.sleep(0.2)
+
+
+def _write_cfg(d: dict) -> None:
+    CFG.parent.mkdir(exist_ok=True)
+    tmp = CFG.with_name(f"api_keys.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(d, indent=4), encoding="utf-8")
+    os.replace(tmp, CFG)
+
+
 def save_key(key: str, provider: str) -> None:
     if PREVIEW:
         return
     ap = _providers()
-    try:
-        d = json.loads(CFG.read_text(encoding="utf-8"))
-    except Exception:
-        d = {}
+    d = _read_cfg()
     if provider == "claude" or ap is None:
         d["claude_api_key"] = key
     else:
         d[ap.PROVIDERS[provider]["key"]] = key
         d["ai_provider"] = provider
     d["os_system"] = "windows"
-    CFG.parent.mkdir(exist_ok=True)
-    CFG.write_text(json.dumps(d, indent=4), encoding="utf-8")
+    _write_cfg(d)
 
 
 def has_key() -> bool:
@@ -299,7 +321,7 @@ def has_key() -> bool:
     if have and not d.get("os_system"):
         d["os_system"] = "windows"
         try:
-            CFG.write_text(json.dumps(d, indent=4), encoding="utf-8")
+            _write_cfg(d)
         except OSError:
             pass
     return have
@@ -1540,8 +1562,9 @@ class Setup:
             if not online():
                 return self.ui(self.show_error, "No internet connection",
                                "Jarvis needs the internet to set up. Connect, then try again.")
-            if self.reinstall:
+            if self.reinstall and not self.reinstall.get("done"):
                 self._do_reinstall()
+                self.reinstall["done"] = True
             self.kokoro = {"got": 0, "ok": None}
             threading.Thread(target=fetch_kokoro, args=(self.kokoro,), daemon=True, name="voice-download").start()
             if not VENV_PY.exists():
@@ -1763,12 +1786,13 @@ class Setup:
             return
         if self.ap is None:
             return
-        m = tk.Menu(self, tearoff=0, bg=SURF, fg=TEXT, activebackground=SURF2,
+        m = tk.Menu(self.root, tearoff=0, bg=SURF, fg=TEXT, activebackground=SURF2,
                     activeforeground=TEXT, bd=0, font=(FONT, 9))
         for p in sorted(self.ap.ORDER, key=lambda k: self.ap.PROVIDERS[k]["name"].lower()):
             m.add_command(label=self.ap.PROVIDERS[p]["name"], command=lambda u=self.ap.PROVIDERS[p]["get"]: webbrowser.open(u))
         try:
-            m.tk_popup(ev.x_root if ev else self.winfo_pointerx(), ev.y_root if ev else self.winfo_pointery())
+            m.tk_popup(ev.x_root if ev else self.root.winfo_pointerx(),
+                       ev.y_root if ev else self.root.winfo_pointery())
         finally:
             m.grab_release()
 
@@ -1819,13 +1843,7 @@ class Setup:
     def no_key(self):
         if not PREVIEW:
             try:
-                d = json.loads(CFG.read_text(encoding="utf-8"))
-            except Exception:
-                d = {}
-            d.update({"no_ai": True, "os_system": "windows"})
-            try:
-                CFG.parent.mkdir(exist_ok=True)
-                CFG.write_text(json.dumps(d, indent=4), encoding="utf-8")
+                _write_cfg({**_read_cfg(), "no_ai": True, "os_system": "windows"})
             except OSError as e:
                 log(f"couldn't save No AI mode: {e}")
         log("no key: starting in No AI mode")
@@ -1949,6 +1967,12 @@ class Setup:
             self.ui(self.step, "close", "now")
             stop_jarvis()
             time.sleep(1.5)
+            if keep_memory:
+                try:
+                    save_memory()
+                except Exception as e:
+                    log(f"couldn't save his memory, so nothing was deleted: {e}")
+                    return self.ui(self.show_not_deleted)
             self.ui(self.step, "close", "done")
 
             self.ui(self.step, "links", "now")
@@ -1967,8 +1991,6 @@ class Setup:
                 self.ui(self.step, "obsidian", "done" if gone_ok else "fail")
 
             self.ui(self.step, "files", "now")
-            if keep_memory:
-                save_memory()
             os.chdir(tempfile.gettempdir())
             for p in [APP / ".venv"] + speech_models():
                 _wipe(p)
@@ -1985,6 +2007,15 @@ class Setup:
             left = left or [str(ROOT)]
         time.sleep(0.4)
         self.ui(self.show_deleted, left, keep_memory, ext)
+
+    def show_not_deleted(self):
+        f = self._clear("Delete")
+        self._title(f, "Nothing was deleted", "His memory couldn't be saved to your Documents folder, so Jarvis is "
+                                              "still here. Close anything using that folder, then try again.")
+        bottom = self._footer(f)
+        Button(bottom, "Details", lambda: os.startfile(str(LOG)) if hasattr(os, "startfile") else None,
+               kind="ghost").pack(side="left")
+        Button(bottom, "Back", self.show_welcome, width=px(110)).pack(side="right")
 
     def show_deleted(self, left, kept, ext):
         f = self._clear("Deleted")

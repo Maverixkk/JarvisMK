@@ -485,7 +485,9 @@ def backfill_youtube(v: Path, idx: Index, report: dict, days: int = 120, max_loo
     todo = sorted((k for k, c in cache.items() if not c[1]), key=lambda k: -(cache[k][2] if len(cache[k]) > 2 else 0))
     for vid in todo[:max_lookups]:
         try:
-            info = taste._oembed(vid) or {}
+            info = taste._oembed(vid)
+            if info is None:
+                break
             cache[vid][1] = info.get("channel") or "?"
             if info.get("title"):
                 cache[vid][0] = info["title"]

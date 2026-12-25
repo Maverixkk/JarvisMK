@@ -713,6 +713,7 @@ class QuestionCard(QFrame):
         v.addLayout(self.opts)
         v.addWidget(_lbl("Or type or say your own answer.", FAINT, 8))
         self.qid = 0
+        self._texts: list[str] = []
         self.hide()
 
     def ask(self, qid: int, question: str, options: list):
@@ -722,8 +723,9 @@ class QuestionCard(QFrame):
             w = self.opts.takeAt(0).widget()
             if w:
                 w.deleteLater()
-        for i, o in enumerate(options or []):
-            b = QPushButton(f"{i + 1}   {o}")
+        self._texts = [str(o) for o in options or []]
+        for i, o in enumerate(self._texts):
+            b = QPushButton(f"{i + 1}   {o}".replace("&", "&&"))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setStyleSheet(f"QPushButton {{ text-align: left; background: {SURF2 if i == 0 else 'transparent'}; "
                             f"color: {TEXT}; border: 1px solid {LINE}; border-radius: 7px; padding: 7px 10px; "
@@ -734,10 +736,7 @@ class QuestionCard(QFrame):
         self.show()
 
     def option(self, n: int) -> str | None:
-        b = self.opts.itemAt(n - 1)
-        if b and b.widget():
-            return b.widget().text().split("   ", 1)[-1]
-        return None
+        return self._texts[n - 1] if 1 <= n <= len(self._texts) else None
 
 
 class CautionBar(QWidget):

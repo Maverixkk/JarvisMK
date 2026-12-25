@@ -10,7 +10,9 @@ import sys
 import time
 from pathlib import Path
 
-PROJECTS = Path.home() / "Desktop" / "JarvisProjects"
+from actions.winutil import folder
+
+PROJECTS = folder("desktop") / "JarvisProjects"
 RUNS = 5
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _PY_WORDS = {"python", "python3", "py"}
@@ -291,9 +293,13 @@ def build_project(description: str, language: str, project_name: str, timeout: i
         return tell(f"I couldn't plan it: {e}")
 
     name = re.sub(r"[^\w\-]", "_", project_name or str(layout.get("project_name") or "jarvis_project"))
-    folder = PROJECTS / name
+    folder, n = PROJECTS / name, 2
+    while folder.exists() and any(folder.iterdir()):
+        folder, n = PROJECTS / f"{name}_{n}", n + 1
+    name = folder.name
     folder.mkdir(parents=True, exist_ok=True)
-    files = [f for f in layout.get("files") or [] if isinstance(f, dict) and f.get("path")]
+    files = [f for f in layout.get("files") or [] if isinstance(f, dict) and f.get("path")
+             and (folder / str(f["path"])).resolve().is_relative_to(folder.resolve())]
     entry = str(layout.get("entry_point") or "main.py")
     command = str(layout.get("run_command") or f"python {entry}")
     log(f"{name}: {len(files)} file(s), starts from {entry}")

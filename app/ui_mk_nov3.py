@@ -7,7 +7,9 @@ from PyQt6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QRadialGradient
 from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
                              QVBoxLayout, QWidget)
 
+import holiday
 import ui as _ui
+import ui_snow
 import ui_mk as _g
 
 API_FILE = _ui.API_FILE
@@ -169,6 +171,8 @@ class ParticleSphere(QWidget):
             if self._grid is None or self._grid.size() != self.size():
                 self._grid = self._grid_pixmap()
             p.drawPixmap(0, 0, self._grid)
+        if self.adaptive:
+            ui_snow.fall(self, p, self.rect())
         A = max(0.0, min(1.0, self.alpha))
         t = self.clock
         P = self.p
@@ -213,6 +217,7 @@ class ParticleSphere(QWidget):
         p.drawEllipse(QPointF(cx, cy), R * 1.35, R * 1.35)
         bucket = np.clip((alpha * 5).astype(int), 0, 4) * 3 + np.clip((size / 1.2).astype(int), 0, 2)
         cyanish = rim > 0.55
+        red = holiday.stripes(np, pts) if holiday.orb(self.state) else None
         for b in np.unique(bucket):
             for edge in (False, True):
                 sel = (bucket == b) & (cyanish == edge)
@@ -224,10 +229,16 @@ class ParticleSphere(QWidget):
                     c = QColor(cr, cg, cb, a)
                 else:
                     c = QColor(225, 245, 255, int(a * 0.85))
-                pen = QPen(c, sz)
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                p.setPen(pen)
-                p.drawPoints(QPolygonF([QPointF(float(xx), float(yy)) for xx, yy in zip(sx[sel], sy[sel])]))
+                if red is None:
+                    colours = ((c, sel),)
+                else:
+                    colours = [(QColor(*(rgb if edge else holiday.soft(rgb)), a), part)
+                               for rgb, part in (((cr, cg, cb), sel & ~red), (holiday.RED, sel & red))]
+                for c, part in colours:
+                    pen = QPen(c, sz)
+                    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    p.setPen(pen)
+                    p.drawPoints(QPolygonF([QPointF(float(xx), float(yy)) for xx, yy in zip(sx[part], sy[part])]))
         p.end()
 
 
@@ -452,7 +463,7 @@ class MKWindow(_g.MKWindow):
     HEAD_H = 58
 
     def _build_look(self):
-        central = QWidget()
+        central = ui_snow.Page()
         central.setObjectName("mkroot")
         central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         central.setStyleSheet(
@@ -591,7 +602,7 @@ class MKWindow(_g.MKWindow):
 
     @staticmethod
     def _chat_page(hint: str):
-        inner = QWidget()
+        inner = ui_snow.Page()
         inner.setStyleSheet(f"background: {PANEL};")
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(14, 4, 14, 10)
@@ -607,7 +618,7 @@ class MKWindow(_g.MKWindow):
         v = QVBoxLayout()
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(10)
-        box = QFrame()
+        box = ui_snow.Pane()
         box.setObjectName("chatbox")
         box.setStyleSheet(f"QFrame#chatbox {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 16px; }}")
         bl = QVBoxLayout(box)
@@ -654,7 +665,7 @@ class MKWindow(_g.MKWindow):
         for wdg in (self._qwrap, self._chips, self._mode_chips, self._caution):
             bl.addWidget(wdg)
         v.addWidget(box, stretch=1)
-        bar = QFrame()
+        bar = ui_snow.Pane()
         bar.setObjectName("composer")
         self._bar_css = (lambda on: f"QFrame#composer {{ background: {PANEL}; border: 1px solid "
                                     f"{LIT_LINE if on else BORDER}; border-radius: 16px; }}")
@@ -734,7 +745,7 @@ class MKWindow(_g.MKWindow):
             self._side_title.setStyleSheet(f"color: {FAINT}; background: transparent; border: none;")
         except Exception:
             pass
-        card = QFrame()
+        card = ui_snow.Pane()
         card.setObjectName("side")
         card.setStyleSheet(f"QFrame#side {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 16px; }}")
         card.setFixedWidth(side.width() + 2 if side.width() > 50 else 292)

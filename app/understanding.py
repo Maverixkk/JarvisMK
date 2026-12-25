@@ -188,9 +188,7 @@ def plain_status(d: dict, it: dict, today: datetime.date | None = None) -> str:
 
 
 def _clock(mins: float) -> str:
-    t = int(_NIGHT_FROM + mins) % 1440
-    h, m = divmod(t, 60)
-    m = int(round(m / 10.0) * 10) % 60
+    h, m = divmod(int(round((_NIGHT_FROM + mins) / 10.0) * 10) % 1440, 60)
     return datetime.time(h, m).strftime("%I:%M %p").lstrip("0").lower()
 
 
@@ -245,15 +243,17 @@ def from_taste(data: dict):
         return
     with _lock:
         d = load()
-        seen = set(d["seen_videos"])
+        order = list(d["seen_videos"])
+        seen = set(order)
         touched = set()
         for vid, v in (data.get("videos") or {}).items():
             if vid in seen or not v.get("channel") or not v.get("last"):
                 continue
             seen.add(vid)
+            order.append(vid)
             day = datetime.date.fromtimestamp(v["last"]).isoformat()
             touched.add(_add(d, "channel", v["channel"], "youtube", day, 1))
-        d["seen_videos"] = list(seen)[-4000:]
+        d["seen_videos"] = order[-4000:]
         music = data.get("music") or {}
         if music.get("genres"):
             for g in music["genres"][:6]:

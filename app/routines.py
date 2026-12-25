@@ -262,7 +262,7 @@ def _game_mode(confirmed: bool = False) -> str:
                 ". ASK the user whether to close them (say which). Only if they say yes: routine action=run "
                 "name='game mode' confirmed=true.")
     from actions import direct_control as dc
-    closed = [a for a, _ in hogs if not re.search(r"couldn't|not running", str(dc.close_app(app_name=a, tabs=False)), re.I)]
+    closed = [a for a, _ in hogs if str(dc.close_app(app_name=a, tabs=False)).startswith("Closed ")]
     return "Game mode: " + " ".join(bits) + (f" Closed {', '.join(closed)}." if closed else " Couldn't close them.")
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout,
@@ -60,6 +61,7 @@ class TrainVoicePage(QWidget):
         self.rec = None
         self.line = None
         self._last_learned = ""
+        self._learn_at = 0.0
         v = QVBoxLayout(self)
         v.setContentsMargins(26, 18, 26, 14)
         v.setSpacing(14)
@@ -159,7 +161,7 @@ class TrainVoicePage(QWidget):
             self.rec.cancel()
             self.rec = None
         voice_train.set_open(False)
-        self._tmr.start(500)
+        self._tmr.stop()
 
     def _load_line(self):
         self.line = voice_train.next_line()
@@ -274,7 +276,8 @@ class TrainVoicePage(QWidget):
             self._buttons("idle")
             if self._last_learned:
                 self.heard.setText(self._last_learned)
-        self._refresh_learn()
+        if time.time() - self._learn_at > 0.5:
+            self._refresh_learn()
 
     def _refresh(self):
         done, need = voice_train.progress()
@@ -286,6 +289,7 @@ class TrainVoicePage(QWidget):
         self._refresh_learn()
 
     def _refresh_learn(self):
+        self._learn_at = time.time()
         s = voice_train.learn_state()
         done, need = voice_train.progress()
         busy = s["phase"] in ("setup", "training", "testing")

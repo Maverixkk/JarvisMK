@@ -119,8 +119,12 @@ def owned_games() -> dict[str, str]:
         _owned_cache.update(at=time.time(), games=games)
         return games
     except Exception as e:
-        print(f"[Steam] owned games failed: {e}")
+        print(f"[Steam] owned games failed: {_why(e)}")
         return {}
+
+
+def _why(e: Exception) -> str:
+    return type(e).__name__
 
 
 def _vdf(text: str) -> dict:
@@ -272,6 +276,8 @@ def _find(name: str, games: dict[str, str]) -> str | None:
 def unplayed_games() -> list[str]:
     installed = installed_games()
     played = {g["appid"] for g in playtime() if g.get("minutes")}
+    if not played:
+        return []
     return sorted(n for n, a in installed.items() if a not in played and not _NOT_A_GAME.search(n))
 
 
@@ -281,7 +287,8 @@ def steam(action: str = "launch", game: str = "", **_):
         import random
         names = unplayed_games()
         if not names:
-            return "Every game installed on Steam has playtime already — nothing new to you there."
+            return ("Every game installed on Steam has playtime already — nothing new to you there." if playtime() else
+                    "I can't read your Steam playtime, so I can't tell which games you haven't played.")
         random.shuffle(names)
         installed = installed_games()
         os.startfile(f"steam://rungameid/{installed[names[0]]}")
@@ -336,7 +343,7 @@ def steam(action: str = "launch", game: str = "", **_):
             ps = requests.get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/", timeout=10,
                               params={"key": key, "steamids": ",".join(ids)}).json()["response"]["players"]
         except Exception as e:
-            return f"Steam friends lookup failed: {e}"
+            return f"I couldn't get your Steam friends just now ({_why(e)})."
         playing = [f"{p['personaname']} ({p['gameextrainfo']})" for p in ps if p.get("gameextrainfo")]
         online = [p["personaname"] for p in ps if p.get("personastate", 0) > 0 and not p.get("gameextrainfo")]
         parts = []

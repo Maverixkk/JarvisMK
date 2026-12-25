@@ -35,6 +35,10 @@ def wait_finished(started_at: float, cancel=None, limit: float = 0.0) -> dict:
         if time.time() - t0 > limit:
             return {"ok": False, "line": "The screen job is still going."}
         time.sleep(0.25)
+    for _ in range(20):
+        if (_state.get("last") or {}).get("at", 0.0) >= started_at - 1:
+            break
+        time.sleep(0.05)
     last = _state.get("last") or {}
     if last.get("at", 0.0) < started_at - 1:
         return {"ok": False, "line": "The screen job never ran."}
@@ -121,7 +125,6 @@ def _own(seconds: float):
 
 
 def _move(x: int, y: int):
-    _own(0.25)
     ctypes.windll.user32.SetCursorPos(int(x), int(y))
     _state["expect"] = (int(x), int(y))
     time.sleep(0.06)
@@ -133,7 +136,6 @@ def _click(x, y, button="left", double=False):
     if _stopped():
         return
     for _ in range(2 if double else 1):
-        _own(0.2)
         ctypes.windll.user32.mouse_event(down, 0, 0, 0, 0)
         time.sleep(0.04)
         ctypes.windll.user32.mouse_event(up, 0, 0, 0, 0)
@@ -144,7 +146,6 @@ def _scroll(x, y, amount: int):
     _move(x, y)
     if _stopped():
         return
-    _own(0.3)
     ctypes.windll.user32.mouse_event(0x0800, 0, 0, int(amount) * 120, 0)
 
 
@@ -158,7 +159,8 @@ def _keys(combo: str):
         return
     import pyautogui
     pyautogui.FAILSAFE = False
-    _own(0.4 + 0.05 * len(parts))
+    if "esc" in parts:
+        _own(0.4 + 0.05 * len(parts))
     pyautogui.hotkey(*parts) if len(parts) > 1 else pyautogui.press(parts[0])
 
 
@@ -211,7 +213,8 @@ def _hold(combo: str, seconds, ev: threading.Event) -> float:
         secs = min(HOLD_MAX, max(0.1, float(seconds or 1)))
     except (TypeError, ValueError):
         secs = 1.0
-    _own(secs + 0.5)
+    if "esc" in parts:
+        _own(secs + 0.5)
     down, t0 = [], time.time()
     try:
         for vk in vks:
@@ -226,7 +229,6 @@ def _hold(combo: str, seconds, ev: threading.Event) -> float:
 
 def _type(text: str):
     from actions import winutil
-    _own(0.6)
     winutil.paste_text(text)
 
 

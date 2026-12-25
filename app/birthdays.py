@@ -54,6 +54,8 @@ def parse_date(s: str):
     m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})(?:[/.-]\d{2,4})?", s)
     if m:
         md = (int(m.group(1)), int(m.group(2)))
+        if md[0] > 12 >= md[1]:
+            md = (md[1], md[0])
     else:
         m = re.fullmatch(r"([a-z]+)\s+(.+)", s)
         if m and m.group(1) in MONTHS and _day_num(m.group(2)):
@@ -163,12 +165,15 @@ def check(now: datetime.datetime | None = None):
     today = now.date()
     with _lock:
         d = _load()
-        todo = []
+        todo, asking = [], False
         for k, b in d.items():
             nxt = _next_date(b["m"], b["d"], today)
             days = (nxt - today).days
             tag = f"{nxt.isoformat()} {'eve' if days == 1 else 'day' if days == 0 else ''}"
             if days in (0, 1) and tag not in b.get("told", []):
+                if not (TELL if days == 1 else ASK)[0] or (days == 0 and asking):
+                    continue
+                asking = asking or days == 0
                 b.setdefault("told", []).append(tag)
                 b["told"] = b["told"][-6:]
                 todo.append((days, b["name"]))

@@ -157,6 +157,32 @@ def _stop_jarvis():
             continue
 
 
+def _put(src: Path, dest: Path):
+    part = dest.with_name(dest.name + ".new")
+    for last in (False,) * 7 + (True,):
+        try:
+            shutil.copy2(src, part)
+            os.replace(part, dest)
+            return
+        except PermissionError:
+            if last:
+                part.unlink(missing_ok=True)
+                raise
+            time.sleep(1)
+
+
+def _put_back(changed: list):
+    for dest, keep in reversed(changed):
+        try:
+            if keep:
+                _put(keep, dest)
+            else:
+                dest.unlink(missing_ok=True)
+        except OSError as e:
+            log(f"couldn't put {dest.name} back: {e}")
+    log(f"put {len(changed)} file(s) back")
+
+
 def install(info: dict, step=None) -> str:
     step = step or (lambda *a: None)
     ok, why = signed(info["zip"])
@@ -177,28 +203,35 @@ def install(info: dict, step=None) -> str:
     log("Jarvis stopped, copying files")
     time.sleep(2)
     step("install", 0.3)
-    copied, added = 0, 0
+    added, changed = 0, []
+    before = Path(tempfile.mkdtemp(prefix="jarvis_before_"))
     files = [f for f in src.rglob("*") if f.is_file()]
-    for i, f in enumerate(files):
-        step("install", 0.3 + 0.4 * i / max(1, len(files)))
-        rel = f.relative_to(src)
-        if f.is_dir():
-            continue
-        if rel.parts[0] in KEEP_DIRS and not (rel.parts[0] == "config" and rel.name == "__init__.py"):
-            continue
-        if rel.name in KEEP_FILES or rel.name in ("CHANGES.txt", "_after_update.py"):
-            continue
-        dest = BASE / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if _md5(dest) != _md5(f):
-            added += 0 if dest.exists() else 1
-            for _ in range(5):
-                try:
-                    shutil.copy2(f, dest)
-                    break
-                except PermissionError:
-                    time.sleep(1)
-            copied += 1
+    try:
+        for i, f in enumerate(files):
+            step("install", 0.3 + 0.4 * i / max(1, len(files)))
+            rel = f.relative_to(src)
+            if rel.parts[0] in KEEP_DIRS and not (rel.parts[0] == "config" and rel.name == "__init__.py"):
+                continue
+            if rel.name in KEEP_FILES or rel.name in ("CHANGES.txt", "_after_update.py"):
+                continue
+            dest = BASE / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if _md5(dest) != _md5(f):
+                keep = before / str(len(changed)) if dest.exists() else None
+                if keep:
+                    _put(dest, keep)
+                else:
+                    added += 1
+                changed.append((dest, keep))
+                _put(f, dest)
+    except Exception as e:
+        log(f"couldn't put a file in place: {e}")
+        _put_back(changed)
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    finally:
+        shutil.rmtree(before, ignore_errors=True)
+    copied = len(changed)
     py = BASE / ".venv" / "Scripts" / "python.exe"
     step("install", 0.72)
     if _md5(BASE / "requirements.txt") != old_req and py.exists():

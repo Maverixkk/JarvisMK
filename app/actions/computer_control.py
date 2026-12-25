@@ -80,8 +80,16 @@ def their_detail(field: str) -> str:
 def _type(text: str) -> str:
     _need_keys()
     time.sleep(0.3)
-    pyautogui.write(text, interval=0.03)
+    _write(text, 0.03)
     return f"Typed: {_short(text)}"
+
+
+def _write(text: str, gap: float):
+    if text.isascii():
+        pyautogui.write(text, interval=gap)
+    else:
+        from actions import winutil
+        winutil.paste_text(text)
 
 
 def _clear() -> str:
@@ -116,7 +124,7 @@ def _smart_type(text: str, clear_first: bool) -> str:
             return f"Smart-typed (clipboard): {_short(text)}"
         except ImportError:
             pass
-    pyautogui.write(text, interval=0.04)
+    _write(text, 0.04)
     return f"Smart-typed: {_short(text)}"
 
 
@@ -148,8 +156,9 @@ def _read_clipboard() -> str:
 
 
 def _screenshot_path(asked) -> Path:
+    from actions import winutil
     home = Path.home().resolve()
-    default = home / "Desktop" / "jarvis_screenshot.png"
+    default = winutil.folder("desktop") / "jarvis_screenshot.png"
     if asked:
         try:
             p = Path(str(asked)).expanduser().resolve()
@@ -208,7 +217,7 @@ def computer_control(parameters: dict, response=None, player=None, session_memor
         return "What should I do on the PC?"
     if player:
         player.write_log(f"[Control] {action}")
-    print(f"[Control] {action} {p}")
+    print(f"[Control] {action} { {k: v for k, v in p.items() if k not in ('action', 'text')} }")
     try:
         if action == "type":
             return _type(str(p.get("text") or ""))

@@ -63,6 +63,28 @@ def is_locked() -> bool:
         user32.CloseDesktop(hdesk)
 
 
+def _signed_in_unlocked():
+    try:
+        wts = ctypes.WinDLL("wtsapi32")
+        wts.WTSQuerySessionInformationW.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+                                                    ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+        wts.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        buf, n = ctypes.c_void_p(), wintypes.DWORD()
+        if not wts.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 25, ctypes.byref(buf), ctypes.byref(n)):
+            return None
+        try:
+            flag = int.from_bytes(ctypes.string_at(buf, n.value)[16:20], "little") if n.value >= 20 else -1
+        finally:
+            wts.WTSFreeMemory(buf)
+        return {0: False, 1: True}.get(flag)
+    except Exception:
+        return None
+
+
+def pc_locked() -> bool:
+    return is_locked() and _signed_in_unlocked() is not True
+
+
 def _idle_seconds() -> float:
     class LASTINPUTINFO(ctypes.Structure):
         _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
@@ -70,7 +92,7 @@ def _idle_seconds() -> float:
     li.cbSize = ctypes.sizeof(li)
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
         return 0.0
-    return max(0.0, (ctypes.windll.kernel32.GetTickCount() - li.dwTime) / 1000.0)
+    return max(0.0, ((ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0)
 
 
 _WATCH = re.compile(r"youtube|netflix|twitch|prime video|disney\+|hulu|crunchyroll|vlc|media player|plex|kick|movie",
@@ -113,6 +135,7 @@ def _sound_playing() -> bool:
         from comtypes import CLSCTX_ALL
         from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
         dev = AudioUtilities.GetSpeakers()
+        dev = getattr(dev, "_dev", dev)
         meter = dev.Activate(IAudioMeterInformation._iid_, CLSCTX_ALL, None).QueryInterface(IAudioMeterInformation)
         hits = 0
         for _ in range(5):
@@ -254,12 +277,12 @@ def _loop():
     except Exception:
         pass
     threading.Thread(target=_startup_check, daemon=True, name="login-alert").start()
-    was_locked = is_locked()
+    was_locked = pc_locked()
     auto_locked_at = 0.0
     brain_asked_at = 0.0
     while True:
         try:
-            locked = is_locked()
+            locked = pc_locked()
             if locked and not was_locked:
                 auto_locked_at = 0.0
             if was_locked and not locked:

@@ -111,7 +111,29 @@ def _add(path: Path, findings: list, sources: list, open_q: list | None = None) 
     return n
 
 
+def _pages(question: str) -> tuple[str, list]:
+    from actions import web_search as ws
+    text, sources = "", []
+    for h in ws._duck(question.replace("\nFocus on:", "")[:200], 6):
+        url = h.get("url") or ""
+        body = ws._page_text(url, 2500) if url and len(sources) < 3 else ""
+        if not body.startswith("Page: "):
+            body = h.get("snippet") or ""
+        if url and body:
+            text += f"\n\nFROM {url}\n{body}"
+            sources.append({"url": url, "title": h.get("title") or url})
+    return text, sources
+
+
 def _web(question: str, already: str = "") -> tuple[list, list, list]:
+    import ai_providers
+    text, sources = _claude_web(question, already) if ai_providers.active() == "claude" else _pages(question)
+    if not text.strip():
+        raise ValueError("the search came back empty")
+    return _entries(question, text, sources)
+
+
+def _claude_web(question: str, already: str) -> tuple[str, list]:
     import claude_client as cc
     resp = cc.anthropic_client().messages.create(
         model=cc.fast_model(), max_tokens=3000,
@@ -129,8 +151,11 @@ def _web(question: str, already: str = "") -> tuple[list, list, list]:
             title = getattr(c, "title", "") or (c.get("title") if isinstance(c, dict) else "")
             if url and all(s["url"] != url for s in sources):
                 sources.append({"url": url, "title": title or url})
-    if not text.strip():
-        raise ValueError("the search came back empty")
+    return text, sources
+
+
+def _entries(question: str, text: str, sources: list) -> tuple[list, list, list]:
+    import claude_client as cc
     src_list = "\n".join(f"[{i}] {s['title']} {s['url']}" for i, s in enumerate(sources))
     obj = cc.complete_json(
         f"QUESTION: {question}\n\nRESEARCH:\n{text[:12000]}\n\nSOURCES:\n{src_list}",

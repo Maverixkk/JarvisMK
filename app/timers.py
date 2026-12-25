@@ -69,9 +69,20 @@ def _unring(entry: dict):
 
 def _arm(entry: dict, secs: float):
     fire = {"sleep": _fire_sleep, "power": _fire_power}.get(entry.get("kind"), _fire)
-    entry["timer"] = threading.Timer(max(0.0, secs), fire, args=(entry,))
-    entry["timer"].daemon = True
-    entry["timer"].start()
+
+    def go():
+        with _lock:
+            if entry not in _timers or entry["timer"] is not me:
+                return
+            left = entry["end"] - time.time()
+            if left > 0.05:
+                _arm(entry, left)
+                return
+        fire(entry)
+    me = threading.Timer(min(max(0.0, secs), 20.0), go)
+    me.daemon = True
+    entry["timer"] = me
+    me.start()
 
 
 def _start(entry: dict, secs: float, fire=None):
@@ -142,7 +153,7 @@ def parse_duration(text: str) -> tuple[float, str]:
                  ("hour and a half", "90 minutes"), ("an hour", "60 minutes"), ("a hour", "60 minutes")):
         t = t.replace(a, b)
     total, used = 0.0, []
-    for m in re.finditer(r"(\d+)\s*(?:hours?|hrs?|h)\s*(\d+)\s*(?:minutes?|mins?|m)?\b", t):
+    for m in re.finditer(r"(\d+)\s*(?:hours?|hrs?|h)\s*(?:and\s+)?(\d+)\b(?!\s*(?:seconds?|secs?|s)\b)\s*(?:minutes?|mins?|m)?\b", t):
         total += int(m.group(1)) * 3600 + int(m.group(2)) * 60
         used.append(m.span())
     def taken(span):
@@ -163,6 +174,22 @@ def parse_duration(text: str) -> tuple[float, str]:
         words = [w for w in lm.group(1).split() if w not in stop and not w.isdigit()]
         label = " ".join(words).title()
     return total, label
+
+
+def seconds(duration: str) -> float:
+    t = " ".join((duration or "").lower().split())
+    try:
+        import everyday
+        t = everyday._digits(t)
+    except Exception:
+        pass
+    unit = r"(hour|hr|minute|min|second|sec)"
+    t = re.sub(r"\b(?:a )?couple(?: of)?\b", "2", t)
+    t = re.sub(rf"\b(\d+) and (?:a )?half {unit}s?\b", r"\1.5 \2s", t)
+    t = re.sub(rf"\b(\d+|an?) {unit}s? and a half\b",
+               lambda m: f"{1 if m.group(1)[0] == 'a' else m.group(1)}.5 {m.group(2)}s", t)
+    t = re.sub(rf"(?<!half )(?<!of )\ban? {unit}\b", r"1 \1", t)
+    return parse_duration(f"timer for {t}")[0]
 
 
 def _say(line: str):
@@ -211,6 +238,7 @@ def _human(sec: float) -> str:
 
 def set_timer(duration: str = "", label: str = "", **_) -> str:
     secs, lab = parse_duration(f"timer for {duration}" if duration and "timer" not in duration.lower() else duration)
+    secs = seconds(duration) or secs
     if secs <= 0:
         return "How long should the timer be, sir?"
     label = (label or lab or "").strip()
@@ -253,7 +281,7 @@ def _find(label: str = "") -> tuple[list, str]:
 
 
 def add_time(duration: str = "", label: str = "", **_) -> str:
-    secs, _lab = parse_duration(f"timer for {duration}" if "timer" not in (duration or "").lower() else duration)
+    secs = seconds(duration)
     if secs <= 0:
         return "How much time should I add, sir?"
     hits, why = _find(label)
@@ -383,7 +411,7 @@ def _fade_and_pause():
 
 
 def set_sleep_timer(duration: str = "") -> str:
-    secs, _lab = parse_duration(f"timer for {duration}" if duration and "timer" not in duration.lower() else duration)
+    secs = seconds(duration)
     if secs <= 0:
         return "How long until the music should stop, sir?"
     entry = {"label": "Sleep", "end": time.time() + secs, "total": secs, "kind": "sleep", "timer": None}

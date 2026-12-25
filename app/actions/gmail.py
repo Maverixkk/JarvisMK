@@ -84,6 +84,7 @@ def _body_text(payload) -> str:
             return t
     if payload.get("mimeType", "").startswith("text/html") and payload.get("body", {}).get("data"):
         html = base64.urlsafe_b64decode(payload["body"]["data"] + "==").decode(errors="ignore")
+        html = re.sub(r"(?is)<(style|script|head)\b.*?</\1>", " ", html)
         return re.sub(r"<[^>]+>", " ", html)
     return ""
 

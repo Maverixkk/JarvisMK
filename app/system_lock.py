@@ -44,6 +44,14 @@ def armed() -> bool:
     return bool(_cfg().get("system_lock_armed"))
 
 
+def _has_code() -> bool:
+    try:
+        import pinpad
+        return pinpad.has_pin()
+    except Exception:
+        return False
+
+
 def is_not_me(text: str) -> bool:
     return bool(_NOT_ME.match((text or "").strip()))
 
@@ -87,12 +95,12 @@ def _clock() -> str:
 def engage() -> str:
     global _wrong
     _wrong = 0
-    import pinpad
-    if not pinpad.has_pin():
+    if not _has_code():
         try:
             ctypes.windll.user32.LockWorkStation()
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[SystemLock] lock failed: {e}")
+            return "NOT LOCKED: Windows wouldn't lock, and System Lock needs a phone PIN first."
         return ("PC locked with Windows+L, sir. System Lock itself needs a Jarvis PIN to disarm it, and none is set "
                 "yet: add one in my window (Connect accounts → Phone PIN) and it'll work next time.")
     _save({"system_lock_armed": True})
@@ -282,12 +290,9 @@ def setup_gui():
     _bridge = _Bridge()
     _bridge.show_sig.connect(_show_now)
     _bridge.hide_sig.connect(_hide_now)
-    try:
-        import pinpad
-        if armed() and not pinpad.has_pin():
-            _save({"system_lock_armed": False})
-    except Exception:
-        pass
+    if armed() and not _has_code():
+        _save({"system_lock_armed": False})
+        print("[SystemLock] was on with no PIN set: turned off")
     if armed():
         QTimer.singleShot(1500, _show_now)
     else:

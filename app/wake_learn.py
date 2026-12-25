@@ -594,6 +594,11 @@ def start():
         time.sleep(300)
         while True:
             try:
+                import wake_clips
+                wake_clips.tidy()
+            except Exception as e:
+                print(f"[WakeLearn] {e}")
+            try:
                 if consented():
                     step()
                 else:
@@ -610,8 +615,8 @@ CAPS_LINES = [
     "IT ONLY SENDS THE NUMBERS IT LEARNED.",
 ]
 DOES_LINES = [
-    "Keeps a few seconds of sound only when Jarvis gets his name wrong, on this PC. Those clips are deleted after "
-    "two weeks.",
+    "Keeps a few seconds of sound when Jarvis gets his name wrong, and about 1 in 4 times he gets it right, on this "
+    "PC. Those clips are deleted after two weeks.",
     "Learns from them on this PC.",
     "Shares only the numbers it learned (about 1 KB, with a little noise mixed in), and gets back numbers learned "
     "by everyone who turned this on.",

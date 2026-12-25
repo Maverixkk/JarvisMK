@@ -44,6 +44,13 @@ if sys.platform == "win32":
 
 import anthropic
 
+_DROPPED = (anthropic.APIConnectionError,)
+for _lib in ("httpx2", "httpx"):
+    try:
+        _DROPPED += (__import__(_lib).TransportError,)
+    except Exception:
+        pass
+
 import claude_client as cc
 import voice_io
 from ui import JarvisUI
@@ -134,12 +141,11 @@ TOOL_DECLARATIONS = [
         "avoid": ("STRING", "play/suggest/another: a KIND of video they just ruled out ('no music' -> 'music'); "
                             "saved for good"),
     }, ["action"]),
-    _tool("youtube_video", "YouTube: play a SPECIFIC video or search the user names, sum up what a video says, get a "
-                           "video's details, or show what's trending. Not for recommendations (use recommend_video).", {
-        "action": ("STRING", "play | summarize | get_info | trending (default: play)"),
+    _tool("youtube_video", "YouTube: play a SPECIFIC video or search the user names, sum up what a video says, or get a "
+                           "video's details. Popular right now = web_search. Not for recommendations (use recommend_video).", {
+        "action": ("STRING", "play | summarize | get_info (default: play)"),
         "query": ("STRING", "What to search for (play)"),
         "save": ("BOOLEAN", "Also save the summary in Notepad (summarize only)"),
-        "region": ("STRING", "Country code for trending, e.g. US, GB"),
         "url": ("STRING", "The video's link (get_info, or summarize a given video)"),
     }, []),
     _tool("screen_process", "Take a picture of the screen or the webcam so you can see it. You CAN'T see anything "
@@ -327,6 +333,7 @@ import other_one
 import gaming
 import birthdays
 import weather_watch
+import holiday
 import control_center
 import offers
 import backup
@@ -432,6 +439,23 @@ _REPORT_TOOLS = {"briefing", "running_apps", "web_search", "brain_search", "pc_i
                  "notifications", "homework", "calendar", "discord_read", "my_activity", "how_ive_changed",
                  "browser_history", "recent_files", "find_files", "find_installed_apps", "days_until", "weather_report", "gmail",
                  "weekly_recap", "steam", "steam_sales", "contacts", "memory_note", "timer", "jarvis_info", "research"}
+
+
+_TYPING_TOOLS = {"keyboard", "computer_control", "computer_settings", "app_control", "browser_control", "clipboard"}
+
+
+def _args_for_log(name: str, args) -> dict:
+    if name not in _TYPING_TOOLS or not isinstance(args, dict):
+        return args
+    return {k: f"({len(v)} letters)" if k in ("text", "value") and isinstance(v, str) else v for k, v in args.items()}
+
+
+def _music_back():
+    try:
+        import ducking
+        ducking.restore_now()
+    except Exception:
+        pass
 
 
 def _looks_failed(result, tool: str | None = None) -> bool:
@@ -1288,7 +1312,7 @@ _AHEAD_NOTE = (
 def _ahead_note() -> str:
     try:
         cfg = json.loads((BASE_DIR / "config" / "api_keys.json").read_text(encoding="utf-8"))
-        return _AHEAD_NOTE if cfg.get("experimental_mode") is True and cfg.get("act_ahead") is True else ""
+        return _AHEAD_NOTE if cfg.get("act_ahead") is True else ""
     except Exception:
         return ""
 
@@ -1771,12 +1795,21 @@ class JarvisClaude:
             time.sleep(gap)
         self.ui.set_state("SPEAKING")
         try:
+            self._merry(text)
             voice_io.speak(text)
         except Exception as e:
             print(f"[Voice] ❌ {e}")
         finally:
             self._last_sent = (text, time.time())
             self._idle_state()
+
+    @staticmethod
+    def _merry(text: str):
+        if voice_io.talk_mode() == "quiet" or (voice_io.button_turn and voice_io.button_turn()):
+            return
+        line = holiday.first_words(text)
+        if line:
+            voice_io.speak(line)
 
     def _capped(self, text: str, already: int = 0) -> str:
         cap = getattr(self, "_say_cap", None)
@@ -1805,15 +1838,21 @@ class JarvisClaude:
     @staticmethod
     def _warm_sir():
         try:
-            voice_io.play_cached("Sir?", play=False)
+            for w in {"Sir?", attitude.wake_line("Sir?")}:
+                voice_io.play_cached(w, play=False)
             voice_io.play_cached("Sir.", play=False)
         except Exception:
             pass
 
+    def _mic_taken(self) -> bool:
+        return bool(self.ui.muted) or voice_io.DICTATE_NOW.is_set()
+
     def _sir(self):
+        if self._mic_taken():
+            return
         self.ui.set_state("SPEAKING")
         try:
-            voice_io.play_cached("Sir?")
+            voice_io.play_cached(attitude.wake_line("Sir?"))
         except Exception as e:
             print(f"[Voice] ❌ {e}")
         self.ui.set_state("RECORDING")
@@ -1890,7 +1929,7 @@ class JarvisClaude:
         return out
 
     def _execute_tool_inner(self, name: str, args: dict, quiet: bool = False):
-        print(f"[JARVIS] 🔧 {name}  {args}" + ("  (early, while you were finishing)" if quiet else ""))
+        print(f"[JARVIS] 🔧 {name}  {_args_for_log(name, args)}" + ("  (early, while you were finishing)" if quiet else ""))
         if name not in ("quiz_me", "get_to_know", "brain_learn", "memory_note") and (quiz.active() or getknow.active()):
             quiz.end()
             getknow.end()
@@ -2138,7 +2177,7 @@ class JarvisClaude:
             if name == "shutdown_jarvis":
                 ui.write_log("SYS: Shutting down.")
                 self.speak("Goodbye for now, sir.")
-                threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)), daemon=True).start()
+                threading.Thread(target=lambda: (time.sleep(0.5), _music_back(), os._exit(0)), daemon=True).start()
                 return "Shutting down."
             return ToolFailed(f"Unknown tool: {name}")
         except Exception as e:
@@ -2554,12 +2593,23 @@ class JarvisClaude:
         if pics:
             _forget_old_pictures(self.history)
         last = self.history[-1] if self.history else None
+        glued = None
         if last and last["role"] == "user" and isinstance(last["content"], list):
+            glued = (last, len(last["content"]))
             last["content"].extend(pics + [{"type": "text", "text": request}])
         elif pics:
             self.history.append({"role": "user", "content": pics + [{"type": "text", "text": request}]})
         else:
             self.history.append({"role": "user", "content": request})
+
+        def take_back():
+            del self.history[hist_len:]
+            if glued:
+                glued[0]["content"] = glued[0]["content"][:glued[1]]
+
+        def did():
+            return [t for t in self._tool_log if t.get("tool") not in _LOOKUPS and not t.get("failed")]
+        redialed = False
         t0 = time.perf_counter()
         used_tool, nudged, unconfused, tried, looked = False, False, False, False, False
         acted = False
@@ -2619,9 +2669,19 @@ class JarvisClaude:
                     room = (8192 if big else 4096) if deep else (2048 if big else 1024)
                     if deep_think or jarvis_modes.code_on() or jarvis_modes.tool() in jarvis_modes.MAKING:
                         room = 16000
-                    resp = self._call_claude(client, model=model, max_tokens=room,
-                                             system=self._system, tools=tools_now, messages=self.history,
-                                             extra_body=speed)
+                    try:
+                        resp = self._call_claude(client, model=model, max_tokens=room,
+                                                 system=self._system, tools=tools_now, messages=self.history,
+                                                 extra_body=speed)
+                    except _DROPPED as e:
+                        if redialed or not did():
+                            raise
+                        redialed = True
+                        print(f"[JARVIS] ⚠ connection dropped mid-job ({type(e).__name__}) — asking for this step again")
+                        time.sleep(1.5)
+                        resp = self._call_claude(client, model=model, max_tokens=room,
+                                                 system=self._system, tools=tools_now, messages=self.history,
+                                                 extra_body=speed)
                 try:
                     u = getattr(resp, "usage", None)
                     if u is not None and getattr(u, "input_tokens", None) is not None:
@@ -2967,11 +3027,13 @@ class JarvisClaude:
                     return said
             return "That took too many steps, sir, so I stopped there."
         except anthropic.AuthenticationError:
-            self.history = []
+            take_back()
             return self._local_reply(heard, backup=True) or \
                 self._no_ai_offer("Sir, my AI key was rejected, so I can't answer right now.")
-        except anthropic.APIConnectionError as e:
-            del self.history[hist_len:]
+        except _DROPPED as e:
+            if did():
+                return self._half_done(did())
+            take_back()
             print(f"[JARVIS] ⚠ connection to the AI dropped ({type(e).__name__}){' — retrying' if not getattr(self, '_retrying', False) else ''}")
             if not getattr(self, "_retrying", False):
                 self._retrying = True
@@ -2983,9 +3045,11 @@ class JarvisClaude:
             return self._local_reply(heard, backup=True) or \
                 "Lost my connection for a moment there, sir. The internet seems to have dropped. Try me again?"
         except anthropic.APIError as e:
-            del self.history[hist_len:]
             msg = str(getattr(e, "message", e))
             print(f"[JARVIS] ⚠ AI error {getattr(e, 'status_code', '?')}: {msg[:400]}")
+            if did():
+                return self._half_done(did())
+            take_back()
             if getattr(e, "status_code", 0) in (429, 500, 502, 503, 529) or "overloaded" in msg.lower():
                 return self._local_reply(heard, backup=True) or \
                     "The AI's servers are swamped right now, sir. Give it a few seconds and try again."
@@ -3030,17 +3094,28 @@ class JarvisClaude:
                 plain = _ap.plain_failure(e)
             except Exception:
                 plain = None
+            if did():
+                print(f"[JARVIS] ⚠ AI error: {str(e)[:400]}")
+                return self._half_done(did())
+            take_back()
             if plain:
-                del self.history[hist_len:]
                 print(f"[JARVIS] ⚠ AI error: {str(e)[:400]}")
                 try:
                     down = _ap._worth_switching(e) == (True, True)
                 except Exception:
                     down = False
                 return self._local_reply(heard, backup=True) or (self._no_ai_offer(plain) if down else plain)
-            self.history = []
             return (self._local_reply(heard, backup=True) or self._no_ai_offer(str(e))) \
                 if re.search(r"\bkey\b", str(e), re.I) else str(e)
+
+    def _half_done(self, did: list) -> str:
+        acts = "; ".join(f"{t['tool']} {json.dumps(t.get('args', {}), ensure_ascii=False)[:120]} -> "
+                         f"{' '.join(str(t.get('result', '')).split())[:90].rstrip('.')}" for t in did[-5:])
+        self.history.append({"role": "assistant", "content": f"(the connection to the AI dropped partway; already done: {acts})"})
+        print(f"[JARVIS] ⚠ stopped partway; already done: {acts}")
+        n = len(did)
+        return (f"I lost my connection partway through, sir. {'One step is' if n == 1 else f'{n} steps are'} done, "
+                f"the rest isn't. Say carry on and I'll finish it.")
 
     def _local_reply(self, text: str, backup: bool = False) -> str | None:
         if not local_ai.on():
@@ -3065,6 +3140,8 @@ class JarvisClaude:
             say = name_rule.scrub(say, text)
         except Exception:
             pass
+        if any(t["tool"] not in ("web_search", "local_ai_ask") and not t["failed"] for t in r["tools"]):
+            say = attitude.flavour(attitude.in_character("", say))
         if say and not self._cancel.is_set():
             self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": say}]
             if backup:
@@ -3321,6 +3398,7 @@ class JarvisClaude:
                     if 0 < gap < 2.5:
                         time.sleep(gap)
                     self.ui.set_state("SPEAKING")
+                    self._merry(sent)
                     voice_io.speak(sent)
                     self._last_sent = (sent, time.time())
                     if self._busy.is_set():
@@ -3612,7 +3690,8 @@ class JarvisClaude:
             if getattr(self, "_prev_cmd", None):
                 self._prev_cmd["failed"] = _looks_failed(done)
             say = _polish(say) if say else say
-            if chat is None and not (quick_commands.LAST and quick_commands.LAST[0] in ("care", "no_ai_mode", "asmr")):
+            say = attitude.in_character(str(done), say)
+            if chat is None and not attitude.has_line(str(done)) and not (quick_commands.LAST and quick_commands.LAST[0] in ("care", "no_ai_mode", "asmr")):
                 try:
                     say = attitude.flavour(say, str(done))
                 except Exception:
@@ -3669,7 +3748,7 @@ class JarvisClaude:
             if q and q[0] == "shutdown_jarvis":
                 self.ui.write_log("SYS: Shutting down.")
                 wait = 0.5 if self._remote is None else 4.0
-                threading.Thread(target=lambda: (time.sleep(wait), os._exit(0)), daemon=True).start()
+                threading.Thread(target=lambda: (time.sleep(wait), _music_back(), os._exit(0)), daemon=True).start()
                 return
             if q and q[0] == "restart_jarvis":
                 if self._remote is not None:
@@ -3835,6 +3914,8 @@ class JarvisClaude:
         self._speech_q.join()
         if self._cancel.is_set():
             self.last_reply = ""
+            if self._remote is not None and not self._remote["out"]:
+                self._remote["out"].append("That got stopped before I finished, sir.")
             last = self.history[-1] if self.history else None
             done = [t for t in self._tool_log if not str(t.get("result", "")).startswith("Cancelled")]
             acts = "; ".join(f"{t['tool']} {json.dumps(t.get('args', {}), ensure_ascii=False)[:120]} -> "
@@ -3854,7 +3935,7 @@ class JarvisClaude:
             reply = _from_result(self._tool_log[-1].get("result", "")) or "Done."
             print(f"[JARVIS] ⚠ empty reply after {self._tool_log[-1].get('tool')} — speaking its result: {reply!r}")
         elif ("<silent>" in reply.lower() or not reply.strip()) and _GREET_ME.search(text or ""):
-            reply = _greeting()
+            reply = attitude.in_character("hello", _greeting())
             print(f"[JARVIS] ⚠ was about to ignore a greeting to him ({text!r}) — answering")
         if ("<silent>" in reply.lower() or not reply.strip()) and (addressed or self._source in ("typed", "phone")) \
                 and not self._tool_log:
@@ -4002,6 +4083,7 @@ class JarvisClaude:
                 except Exception:
                     pass
             self._asked = text
+            before = self.last_reply
             if _TALK_REQ.search(text or ""):
                 self._talk_at = time.time()
             elif len((text or "").split()) > 4:
@@ -4011,6 +4093,10 @@ class JarvisClaude:
             except Exception as e:
                 traceback.print_exc()
                 self.ui.write_log(f"ERR: {e}")
+                if self.last_reply is before and not self._cancel.is_set():
+                    self.last_reply = "Something went wrong on my end, sir. Try that again."
+                    if self._say_cap != 0:
+                        self.speak(self.last_reply)
             finally:
                 if tell:
                     try:
@@ -4221,7 +4307,7 @@ class JarvisClaude:
                 voice_io.maybe_wake()
             acc = st.w._transcribe(second, ev["audio"], careful=True)
             if voice_io.strip_wake_word(acc) is not None and voice_io.addressed(acc):
-                print(f"[Voice] (second listen found 'Jarvis': {text!r} was {acc!r})")
+                print(f"[Voice] (second listen found 'Jarvis': {voice_io.heard_text(text)} was {voice_io.heard_text(acc)})")
                 voice_io.learn_lead(text, acc)
                 text = ev["text"] = acc
                 command = voice_io.strip_wake_word(text)
@@ -4247,6 +4333,8 @@ class JarvisClaude:
         if not command:
             self._sir()
             command = self._after_sir(st)
+            if not command:
+                self._idle_state()
             return command or None
         accurate = voice_io.strip_wake_word(st.w.transcribe_command(ev["audio"], quiet=True))
         return accurate or command
@@ -4269,6 +4357,8 @@ class JarvisClaude:
         start = time.time()
         end = start + 4
         while time.time() < end - 0.3:
+            if self._mic_taken():
+                return ""
             self._live_reset()
             if time.time() >= end - 0.3:
                 break
@@ -4444,6 +4534,9 @@ class JarvisClaude:
             return ("repeated his last line", line or "I haven't said anything yet, sir.")
         if self._NIGHT.fullmatch(t):
             return ("goodnight", "Goodnight, sir.")
+        wish = holiday.wish_back(t)
+        if wish:
+            return ("wished them back", wish)
         parts = [re.sub(r"^(?:jarvis|sir)\s+|\s+(?:jarvis|sir)$", "", x.strip()) for x in re.split(r"[.,!?;]+", t)
                  if x.strip() and x.strip() not in ("jarvis", "sir")]
         cp = self._CANCEL_PART.pattern
@@ -4585,8 +4678,8 @@ class JarvisClaude:
                     if said is None:
                         continue
                     ev = {"type": "phrase", "text": "Jarvis, " + said}
-            print(f"[Voice] ✋ interrupted by {ev['type']}: {ev.get('text', '(wake word detector)')!r}")
-            print(f"[Voice] ✋ interrupted ({ev['type']})")
+            print(f"[Voice] ✋ interrupted by {ev['type']}: "
+                  + (voice_io.heard_text(ev["text"]) if "text" in ev else "(wake word detector)"))
             self.interrupt()
             try:
                 import voice_duck
@@ -4616,7 +4709,7 @@ class JarvisClaude:
         said = voice_io.StreamListener._strip_lead(said or "").strip()
         said = voice_io.strip_wake_word(said) or said
         if easy_interrupt.is_nothing(said) or easy_interrupt.is_echo(said, voice_io._now_saying[0]):
-            print(f"[Voice] (heard 'Jarvis', then nothing for me: {said!r}; carrying on)")
+            print(f"[Voice] (heard 'Jarvis', then nothing for me: {voice_io.heard_text(said)}; carrying on)")
             voice_duck.off("wake")
             return None
         return said
@@ -4639,7 +4732,7 @@ class JarvisClaude:
             except Exception:
                 pass
         if nothing:
-            print(f"[Voice] (easy interrupt: nothing to act on — {said!r}; carrying on)")
+            print(f"[Voice] (easy interrupt: nothing to act on — {voice_io.heard_text(said)}; carrying on)")
             voice_io.release("continue")
             return None
         print(f"[Voice] ✋ easy interrupt: {said!r}")
@@ -4768,6 +4861,7 @@ class JarvisClaude:
         if time.time() - self._spoke_until < 0.6:
             time.sleep(0.6)
         self._live_reset()
+        asked = _asked_question(self.last_reply) and time.time() - self._spoke_until < 30
         raw = self._remainder(st.record_command(max_wait=15, preroll_frames=4, followup=True, patient=True,
                                                 end_pause=10, on_progress=self._live_clauses)) or ""
         if not raw or self.ui.muted or not (cowork.listening() or live_camera.listening()):
@@ -4776,11 +4870,12 @@ class JarvisClaude:
             return None
         audio, at = voice_io.LAST_COMMAND_AUDIO
         if cowork.listening():
-            command = cowork.accept(voice_io.strip_wake_word(raw) or raw, audio if time.time() - at < 10 else None)
+            command = cowork.accept(voice_io.strip_wake_word(raw) or raw, audio if time.time() - at < 10 else None,
+                                    answering=asked)
             if command and live_camera.active():
                 live_camera.touch()
         else:
-            command = live_camera.accept(voice_io.strip_wake_word(raw) or raw)
+            command = live_camera.accept(voice_io.strip_wake_word(raw) or raw, answering=asked)
         if not command:
             self._idle_state()
             return None
@@ -4870,7 +4965,7 @@ class JarvisClaude:
             command = voice_io.strip_wake_word(heard)
             if command is None:
                 continue
-            print(f"[Voice] ✋ interrupted by: {heard!r}")
+            print(f"[Voice] ✋ interrupted by: {voice_io.heard_text(heard)}")
             self.interrupt()
             return command
         return None
@@ -5133,6 +5228,7 @@ class JarvisClaude:
             subprocess.Popen([str(py), str(BASE_DIR / "install_voice.py"), str(os.getpid())], cwd=str(BASE_DIR),
                              creationflags=0x00000008 | 0x00000200, close_fds=True)
             time.sleep(0.5)
+            _music_back()
             os._exit(0)
         threading.Thread(target=go, daemon=True).start()
 
@@ -5717,7 +5813,7 @@ class JarvisClaude:
         except Exception as e:
             print(f"[Daily] ⚠️ {e}")
             line = "Jarvis online."
-        line = _polish(line)
+        line = holiday.hello(_polish(line))
         self.ui.write_log(f"Jarvis: {line}")
         self.last_reply = line
         if not self.history:
@@ -5922,6 +6018,7 @@ class JarvisClaude:
             timers.setup(self.ui, self.notice)
             reminders.setup(self.ui, self.notice)
             reminders.start()
+            dnd.start()
             everyday.REMOTE[0] = lambda: self._remote is not None
             everyday.setup(self.ui, self.notice)
             workspace.start()
@@ -5986,8 +6083,10 @@ class JarvisClaude:
         done = threading.Event()
         self._busy.set()
         self.inbox.put((text, done, meta))
-        done.wait(600)
-        reply = " ".join(t for t in meta["out"] if t).strip() or (self.last_reply or "").strip() or "Done."
+        if done.wait(600):
+            reply = " ".join(t for t in meta["out"] if t).strip() or (self.last_reply or "").strip() or "Done."
+        else:
+            reply = " ".join(t for t in meta["out"] if t).strip() or "That's taking over ten minutes, sir. It's still going on the PC."
         if meta.get("sent_msg") and not meta.get("acted"):
             print(f"[Phone] reply already sent as a message — not sending his leftover words too: {reply[:80]!r}")
             reply = None
@@ -6053,6 +6152,7 @@ def restart_jarvis():
     except Exception as e:
         print(f"[JARVIS] restart failed: {e}")
         return
+    _music_back()
     os._exit(0)
 
 
@@ -6243,6 +6343,7 @@ def main():
         print(f"[Keys] couldn't lock the keys: {e}")
     if not terms.gate():
         os._exit(0)
+    attitude.settle()
     try:
         import no_delete
         no_delete.install()

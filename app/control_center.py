@@ -207,6 +207,14 @@ def app_for(command: str) -> str:
 _lnk_cache: dict = {}
 
 
+def _desktop() -> Path:
+    try:
+        from actions import winutil
+        return winutil.folder("desktop")
+    except Exception:
+        return Path.home() / "Desktop"
+
+
 def find_shortcut(app: str) -> str:
     if not app or os.name != "nt":
         return ""
@@ -216,7 +224,7 @@ def find_shortcut(app: str) -> str:
     best = ""
     roots = [Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs",
              Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / r"Microsoft\Windows\Start Menu\Programs",
-             Path.home() / "Desktop"]
+             _desktop()]
     want = re.sub(r"[^a-z0-9]", "", key)
     for r in roots:
         try:

@@ -18,16 +18,8 @@ REPLANS = 2
 
 
 def _desktop() -> Path:
-    d = Path.home() / "Desktop"
-    if d.exists():
-        return d
-    try:
-        import winreg
-        key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
-            return Path(winreg.QueryValueEx(k, "Desktop")[0])
-    except Exception:
-        return d
+    from actions.winutil import folder
+    return folder("desktop")
 
 
 def _python() -> str:
@@ -62,20 +54,19 @@ def run_task_code(code: str) -> str:
     out, err = done.stdout.strip(), done.stderr.strip()
     if done.returncode == 0:
         return out or "Done."
-    if err:
-        raise RuntimeError(f"The program went wrong: {err[:400]}")
-    return "Finished."
+    raise RuntimeError(f"The program went wrong: {(err or out)[:400] or 'it stopped with an error'}")
 
 
 def write_and_run(job: str, speak=None) -> str:
     import claude_client as cc
     if speak:
         speak("I'm writing a little program for this, sir.")
+    from actions.winutil import folder
     home = Path.home()
     system = ("You write short, complete Python programs for jobs on a Windows PC. Use the standard library and "
               "packages that are normally installed; never install anything, and never delete files. Reply with the "
               f"code only, no explanation and no ``` fences.\nFolders: Desktop = r'{_desktop()}', Downloads = "
-              f"r'{home / 'Downloads'}', Documents = r'{home / 'Documents'}', Home = r'{home}'.")
+              f"r'{home / 'Downloads'}', Documents = r'{folder('documents')}', Home = r'{home}'.")
     try:
         code = cc.strip_fences(cc.complete(f"Write a Python program that does this:\n\n{job}", system=system,
                                            model=cc.smart_model(), max_tokens=8000))
@@ -243,7 +234,7 @@ class AgentExecutor:
                 if failed is not None:
                     break
             if failed is None:
-                return self._summarize(goal, done, speak)
+                return self._summarize(goal, done, results, speak)
             if replans >= REPLANS:
                 return say(f"I couldn't finish that, sir, even after trying {replans} other ways.")
             if stopped():
@@ -253,12 +244,15 @@ class AgentExecutor:
             replans += 1
             plan = replan(goal, done, failed, why)
 
-    def _summarize(self, goal: str, done: list, speak=None) -> str:
+    def _summarize(self, goal: str, done: list, results: dict, speak=None) -> str:
         import claude_client as cc
-        steps = "\n".join(f"- {s.get('description', '')}" for s in done)
+        steps = "\n".join(f"- {s.get('description', '')}: {str(results.get(s.get('step', '?'), '(skipped)'))[:600]}"
+                          for s in done)
         try:
-            line = cc.complete(f'The user asked: "{goal}"\nWhat was done:\n{steps}\n\nSay what got done in one '
-                               "natural sentence, to the user, calling them sir.", model=cc.fast_model(),
+            line = cc.complete(f'The user asked: "{goal}"\nThe steps, each with what it said:\n{steps}'
+                               "\n\nIn one or two natural sentences, tell the user what got done, or the answer if they "
+                               "asked for one, calling them sir. If a step says it didn't work, or is waiting for a "
+                               "yes, say so; never call it done.", model=cc.fast_model(),
                                max_tokens=8000).strip()
         except Exception:
             line = f"All done, sir: {len(done)} step(s) for {goal[:60]}."

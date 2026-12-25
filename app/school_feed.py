@@ -160,6 +160,8 @@ def fetch(url: str) -> list[dict]:
     if r.status_code == 404:
         raise RuntimeError("that link doesn't exist any more — copy a fresh one")
     r.raise_for_status()
+    if "charset" not in (r.headers.get("Content-Type") or "").lower():
+        r.encoding = "utf-8"
     if "BEGIN:VCALENDAR" not in r.text[:2000]:
         raise RuntimeError("that link isn't a calendar (it opened a web page) — copy the calendar / iCal link")
     return parse_ics(r.text)
@@ -172,26 +174,33 @@ def _cache() -> dict:
         return {}
 
 
+def _mark(link: str) -> str:
+    import hashlib
+    return hashlib.sha256(link.encode("utf-8")).hexdigest()[:10]
+
+
 def refresh(force: bool = False) -> dict:
     c = _cache()
     links = urls()
     if not links:
         return {"at": 0, "items": [], "error": ""}
-    if not force and time.time() - c.get("at", 0) < REFRESH and "items" in c:
+    marks = [_mark(u) for u in links]
+    if not force and "items" in c and c.get("links", marks) == marks and (
+            time.time() - c.get("at", 0) < REFRESH or time.time() - c.get("tried", 0) < 600):
         return c
     items, errors = {}, []
     for n, u in enumerate(links, 1):
         try:
             for it in fetch(u):
-                items[it["uid"]] = it
+                items[it["uid"]] = dict(it, src=marks[n - 1])
         except Exception as e:
             errors.append(f"link {n}: {str(e)[:120]}")
-    if errors and not items and c.get("items"):
-        c["error"] = "; ".join(errors)
-        CACHE.write_text(json.dumps(c, indent=1), encoding="utf-8")
-        return c
-    out = {"at": time.time(), "items": sorted(items.values(), key=lambda i: (i["due"], i["title"])),
-           "error": "; ".join(errors)}
+            for it in c.get("items") or []:
+                if it.get("src", marks[n - 1]) == marks[n - 1]:
+                    items.setdefault(it["uid"], it)
+    now = time.time()
+    out = {"at": c.get("at", 0) if errors else now, "tried": now, "links": marks,
+           "items": sorted(items.values(), key=lambda i: (i["due"], i["title"])), "error": "; ".join(errors)}
     CACHE.parent.mkdir(parents=True, exist_ok=True)
     CACHE.write_text(json.dumps(out, indent=1), encoding="utf-8")
     return out

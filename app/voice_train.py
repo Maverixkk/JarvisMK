@@ -152,13 +152,16 @@ def script() -> list[dict]:
 def recorded() -> list[dict]:
     out = {}
     try:
-        for row in LINES_FILE.read_text(encoding="utf-8").splitlines():
-            if row.strip():
-                r = json.loads(row)
-                if (CLIPS / r["clip"]).exists():
-                    out[r["id"]] = r
+        rows = LINES_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
     except Exception:
-        pass
+        rows = []
+    for row in rows:
+        try:
+            r = json.loads(row)
+            if (CLIPS / r["clip"]).exists():
+                out[r["id"]] = r
+        except Exception:
+            continue
     return list(out.values())
 
 

@@ -1,6 +1,7 @@
 import datetime
 import re
 import threading
+import time
 
 _lock = threading.Lock()
 _STOP = {"the", "a", "an", "my", "i", "is", "was", "are", "to", "of", "in", "on", "at", "for", "and", "that",
@@ -26,10 +27,15 @@ def _write(f, text: str):
 
 
 def _read(f) -> str:
-    try:
-        return f.read_text(encoding="utf-8")
-    except Exception:
-        return f"{_TITLE}\n\n{_INTRO}\n"
+    for i in range(5):
+        try:
+            return f.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return f"{_TITLE}\n\n{_INTRO}\n"
+        except OSError:
+            if i == 4:
+                raise
+            time.sleep(0.15)
 
 
 _PAST = "## Past (kept, no longer reminded)"
@@ -145,9 +151,9 @@ def remember(note: str = "", **_) -> str:
         return "My memory folder isn't set up, sir."
     with _lock:
         text = _read(f)
-        if note.lower() in text.lower():
+        if note.lower() in text.split(_PAST)[0].lower():
             return "I've already got that, sir."
-        if _TITLE not in text:
+        if not text.strip():
             text = f"{_TITLE}\n\n{_INTRO}\n"
         line = f"- {note}  _({datetime.date.today():%b %d, %Y})_"
         live, past = (text.split(_PAST, 1) + [None])[:2]
@@ -209,7 +215,14 @@ def quiet(query: str = "", **_) -> str:
 
 
 def memory_note(action: str = "save", note: str = "", query: str = "", **_) -> str:
-    action = (action or "save").lower()
+    try:
+        return _memory_note((action or "save").lower(), note, query)
+    except OSError as e:
+        print(f"[Remember] the notes file can't be opened: {e}")
+        return "NOT DONE: my notes file is busy right now (another program has it open). Nothing was changed."
+
+
+def _memory_note(action: str, note: str, query: str) -> str:
     if action in ("quiet", "stop_reminding", "mute"):
         return quiet(query or note)
     if action in ("recall", "get", "what", "find"):

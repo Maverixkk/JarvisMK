@@ -287,9 +287,15 @@ def inspect_zip(path: Path) -> dict | None:
 
 
 def _seed() -> bytes:
-    d = _load(KEY_FILE, {})
-    if d.get("seed"):
-        return bytes.fromhex(d["seed"])
+    if KEY_FILE.exists():
+        why = ""
+        for _ in range(10):
+            try:
+                return bytes.fromhex(json.loads(KEY_FILE.read_text(encoding="utf-8"))["seed"])
+            except Exception as e:
+                why = type(e).__name__
+                time.sleep(0.2)
+        raise RuntimeError(f"the update signing key couldn't be read ({why}); it was left as it is")
     seed = secrets.token_bytes(32)
     _save(KEY_FILE, {"seed": seed.hex(), "made": time.strftime("%Y-%m-%d %H:%M"),
                      "what": "Signs friend updates. Never share this file."})
@@ -623,7 +629,7 @@ def _pc_idle() -> float:
         lii.cbSize = ctypes.sizeof(_LII)
         if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
             return 0.0
-        return max(0.0, (ctypes.windll.kernel32.GetTickCount() - lii.dwTime) / 1000.0)
+        return max(0.0, ((ctypes.windll.kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF) / 1000.0)
     except Exception:
         return 0.0
 

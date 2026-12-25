@@ -477,7 +477,31 @@ def answer(text: str) -> bool:
     return True
 
 
+_YES = r"\s*(?:yes|yeah|yep|yup|yea|ya|y|sure|ok|okay|go|allow|do it|please do|fine{more})\b"
+_NO = re.compile(r"\b(?:no|nope|don'?t|do not|not|never|stop|wait|cancel)\b", re.I)
+
+
+def said_yes(answer: str | None, *more: str) -> bool:
+    a = re.sub(r"\bwhy not\b", "", answer or "", flags=re.I)
+    rx = _YES.format(more="".join("|" + re.escape(m) for m in more))
+    return bool(re.match(rx, a, re.I)) and not _NO.search(a)
+
+
+_one_ask = threading.Lock()
+
+
 def ask(question: str, options: list[str], timeout: float = 600, cancel=None) -> str | None:
+    end = time.time() + timeout
+    while not _one_ask.acquire(timeout=0.2):
+        if (cancel is not None and cancel.is_set()) or time.time() > end:
+            return None
+    try:
+        return _ask(question, options, timeout, cancel)
+    finally:
+        _one_ask.release()
+
+
+def _ask(question: str, options: list[str], timeout: float, cancel) -> str | None:
     fn = ASK[0]
     if fn is None:
         return None
@@ -540,7 +564,7 @@ def switch_model(model: str = "", reason: str = "", **_) -> str:
     why = f" {reason.strip().rstrip('.')}." if reason.strip() else ""
     a = ask(f"Allow me to switch to {pick[1]} for this?{why} It's stronger than the one you set, so it uses your "
             f"AI budget faster.", [f"Yes, use {pick[1]}", f"No, stay on {model_name(cur)}"], cancel=CANCEL[0])
-    if a and re.match(r"\s*(y|yes|yeah|yep|sure|ok|okay|go|allow|do it|use)", a, re.I):
+    if said_yes(a, "use"):
         _st["model"], _st["model_name"] = pick
         _changed()
         print(f"[Modes] ⬆ allowed to switch to {pick[1]} for this request")

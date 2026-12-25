@@ -529,8 +529,8 @@ def _plain(t: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-PROMPT = """You are Jarvis, a voice assistant on the user's Windows PC. Your words are read out loud.
-- Answer in one or two short spoken sentences. No lists, markdown or emojis. Calm, dry and friendly. No offers of more help at the end.
+PROMPT = """{who} Your words are read out loud.
+- Answer in one or two short spoken sentences. No lists, markdown or emojis. {how} No offers of more help at the end.
 - If they want something done on the PC, call pc_command with one short command, like "open spotify", "set a timer for 10 minutes", "turn the volume down", "turn the brightness up", "close discord", "what's the weather", "remind me in 10 minutes to call mom". For music, the command is "play" and then the artist, song, playlist or mood they said. Never say you did something unless pc_command did it.
 - For news, scores, prices or facts you aren't sure of, call look_up. Never make facts up.
 - Chat, advice, ideas, writing, explaining, and questions about what was said before: answer those yourself.
@@ -715,6 +715,23 @@ def busy() -> bool:
         return False
 
 
+_HURT = re.compile(
+    r"\b(?:dog|cat|pet|puppy|kitten|hamster|bird|horse|fish|m[ou]m|mother|dad|father|parents?|grand\w+|nan|nana|papa|brother|"
+    r"sister|uncle|aunt|cousin|friend|wife|husband|girlfriend|boyfriend|son|daughter|baby|teacher|neighbou?r)\b.{0,25}"
+    r"\b(?:died|dying|passed(?: away)?|is dead|is gone|killed|cancer|in (?:the )?hospital)\b"
+    r"|\bi(?:'?m| am| feel|'?m feeling| am feeling| was| have been|'?ve been)\s+(?:\w+\s+){0,3}(?:awful|terrible|sad|depressed|lonely|"
+    r"alone|heartbroken|crying|miserable|worthless|hopeless|devastated|hurting|anxious|overwhelmed)\b"
+    r"|\b(?:broke up with me|dumped me|left me|hates? me|hate myself|hate my life|worst day|(?:bad|awful|terrible|horrible|rough) day|"
+    r"got fired|lost my job|i failed|bullied|bullying me)\b", re.I)
+_WANTS = re.compile(r"\b(?:play|open|put on|turn|set|start|close|show|find|search|look up|call|text|message|remind|pause|stop|skip)\b",
+                    re.I)
+_KIND = "They're having a hard time. Be warm, gentle and plain: say you're sorry and that you're there to listen. No jokes."
+
+
+def hurting(text: str) -> bool:
+    return bool(_HURT.search(text or "")) and not _WANTS.search(text or "")
+
+
 def answer(text: str, history: list | None = None, stopped=lambda: False, claim=None, command=None) -> dict:
     if busy():
         raise LocalDown("I've left the local AI off while your game is open. My instant commands still work.")
@@ -729,9 +746,15 @@ def answer(text: str, history: list | None = None, stopped=lambda: False, claim=
         raise LocalDown("The AI on this PC has no model yet. You can download one in Connect accounts.")
     do = command or run_command
     t0, clock, done = time.time(), {"end": time.time() + TOTAL_TIME}, []
-    msgs = [{"role": "system", "content": PROMPT.format(now=time.strftime("%A %d %B %Y, %H:%M"), about=_about())}]
+    import attitude
+    who, how = attitude.local()
+    sad = hurting(text)
+    if sad:
+        how = _KIND
+    msgs = [{"role": "system", "content": PROMPT.format(who=who, how=how, now=time.strftime("%A %d %B %Y, %H:%M"),
+                                                        about=_about())}]
     msgs += _history(history or []) + [{"role": "user", "content": str(text or "")[:1500]}]
-    tools, nudged, say = [PC_TOOL, LOOK_TOOL], False, ""
+    tools, nudged, say = [] if sad else [PC_TOOL, LOOK_TOOL], False, ""
     try:
         for rnd in range(ROUNDS + 1):
             say, calls = _chat(s, name, msgs, tools if rnd < ROUNDS else [], stopped, clock)

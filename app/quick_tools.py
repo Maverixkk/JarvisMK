@@ -314,7 +314,8 @@ _MONTHS.update({m[:3].lower(): i for m, i in list(_MONTHS.items()) if m})
 
 
 def _holiday(name: str, year: int):
-    h = {"christmas": (12, 25), "christmas eve": (12, 24), "halloween": (10, 31), "new year": (1, 1),
+    h = {"christmas eve": (12, 24), "new year's eve": (12, 31), "new years eve": (12, 31), "new year eve": (12, 31),
+         "christmas": (12, 25), "halloween": (10, 31), "new year": (1, 1),
          "new years": (1, 1), "new year's": (1, 1), "valentines": (2, 14), "valentine's": (2, 14),
          "july 4th": (7, 4), "fourth of july": (7, 4), "independence day": (7, 4)}
     for k, (mo, da) in h.items():
@@ -333,8 +334,9 @@ def days_until(date: str = "", **_) -> str:
     if hol:
         target = hol if hol >= today else _holiday(q, today.year + 1)
     if target is None:
-        m = re.search(r"([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?", q) or \
-            re.search(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)", q)
+        mon = "|".join(sorted((x for x in _MONTHS if x), key=len, reverse=True))
+        m = re.search(rf"\b({mon})\b\.?\s+(\d{{1,2}})(?!\d)(?:st|nd|rd|th)?(?:,?\s*(\d{{4}}))?", q) or \
+            re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({mon})\b", q)
         if m:
             g = m.groups()
             mo = _MONTHS.get((g[0] if g[0] in _MONTHS else g[1]), 0)

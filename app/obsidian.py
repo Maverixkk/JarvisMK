@@ -103,8 +103,9 @@ def register_vault(folder: Path | str | None = None) -> str:
     cfg_file = cfg_dir / "obsidian.json"
     try:
         data = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else {}
-    except Exception:
-        data = {}
+    except Exception as e:
+        print(f"[Obsidian] its vault list couldn't be read: {e}")
+        return "Couldn't read Obsidian's vault list, so I left it alone. Open my memory folder in Obsidian yourself."
     vaults = data.setdefault("vaults", {})
     target = os.path.normcase(os.path.abspath(folder))
     vid = next((k for k, v in vaults.items() if os.path.normcase(os.path.abspath(v.get("path", ""))) == target), None)
@@ -116,7 +117,9 @@ def register_vault(folder: Path | str | None = None) -> str:
     if _running():
         return "Close Obsidian once so it picks up Jarvis's memory folder."
     cfg_dir.mkdir(parents=True, exist_ok=True)
-    cfg_file.write_text(json.dumps(data), encoding="utf-8")
+    tmp = cfg_file.with_name("obsidian.jarvis.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, cfg_file)
     return f"Memory folder linked to Obsidian ✓"
 
 

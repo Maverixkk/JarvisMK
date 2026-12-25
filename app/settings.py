@@ -221,6 +221,7 @@ if _QT:
     class _Bus(QObject):
         done = pyqtSignal(object, str, bool)
         power = pyqtSignal(str)
+        city = pyqtSignal(object, str)
         usage = pyqtSignal(str)
         call = pyqtSignal(object)
 
@@ -262,6 +263,7 @@ if _QT:
             self.setStyleSheet(f"QWidget#settings {{ background: {self.C['bg']}; }}")
             self.bus = _Bus()
             self.bus.done.connect(self._finished)
+            self.bus.city.connect(self._city_done)
             self.bus.call.connect(lambda fn: fn())
             self.bus.power.connect(self._power_paint)
             self.bus.usage.connect(self._usage_done)
@@ -388,12 +390,10 @@ if _QT:
             return tg
 
         def _pick_window_style(self, k):
-            if k == "nov3" and _cfg().get("window_style") != "nov3":
-                import classic_warn
-                if not classic_warn.ask(self):
-                    return KEEP
-            _set("window_style", k)
-            return "Restart Jarvis to see it."
+            if _set("window_style", k) is False:
+                return KEEP
+            import classic_warn
+            return "" if k == classic_warn.RUNNING[0] else "Restart Jarvis to see it."
 
         def _choice(self, v, title, what, options, current, setter, first=False):
             ln = None
@@ -412,6 +412,7 @@ if _QT:
             def paint(cur):
                 for k, b in btns.items():
                     on = k == cur
+                    b.lit = on
                     b.setStyleSheet(f"QPushButton {{ background: {self.C['surf2'] if on else 'transparent'}; "
                                     f"color: {self.C['text'] if on else self.C['faint']}; border: none; "
                                     f"border-radius: 5px; padding: 4px 9px; font: 8pt 'Segoe UI'; }}"
@@ -428,13 +429,13 @@ if _QT:
                 if msg is KEEP:
                     return
                 paint(k)
+                note.setVisible(bool(isinstance(msg, str) and msg))
                 if isinstance(msg, str) and msg:
                     note.setText(msg)
                     note.setStyleSheet(f"color: {self.C['faint']}; background: transparent;")
-                    note.show()
 
             for k, name in options:
-                b = QPushButton(name)
+                b = __import__("ui_snow").Cane(name) if k == "santa" else QPushButton(name)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.clicked.connect(lambda _=False, kk=k: pick(kk))
                 sh.addWidget(b)
@@ -598,6 +599,193 @@ if _QT:
             self._toggle(v, "ask_highlight", "Ask Jarvis button", "Highlight text in any app and the button shows up. Click it, "
                          "or hold your Talk to Jarvis key, and say what you want.", ask_here.on, ask_here.set_on, first=True)
 
+        def _attitude_rows(self, inner):
+            try:
+                import attitude as A
+                import holiday
+                vrow = {}
+                kept = holiday.owned() and not holiday._now()["season"]
+
+                def now_on():
+                    return A.selected() or ("santa" if kept and holiday.santa_on() else "")
+
+                def voice_title(k):
+                    st = (A.MODES.get(k) or {}).get("voice") or {}
+                    lab = vrow.get("title")
+                    if lab is not None and st.get("label"):
+                        lab.setText(st["label"])
+
+                def show_voice_rows(k):
+                    st = (A.MODES.get(k) or {}).get("voice") or {}
+                    for k_, vis in (("tg", bool(st) and not st.get("always")), ("vv", bool(st)),
+                                    ("en", bool(st) and vrow.get("vv") is not None and vrow["vv"].isChecked())):
+                        for x in (vrow[k_].row if vrow.get(k_) else []):
+                            x.setVisible(vis)
+
+                def pick_att(k):
+                    msg = (holiday.set_santa(True) or "Ho ho ho!") if k == "santa" else A.set_mode(k)
+                    if vrow.get("tg") is not None:
+                        def apply():
+                            for k_, on_ in (("tg", A.voice_on()), ("vv", _vv_is_on())):
+                                t_ = vrow.get(k_)
+                                if t_ is not None and t_.isChecked() != on_:
+                                    t_.blockSignals(True)
+                                    t_.setChecked(on_)
+                                    t_.blockSignals(False)
+                            show_voice_rows(k)
+                            voice_title(k)
+                        self._quietly(apply)
+                    return msg
+                att = self._choice(inner, "Attitude", "A personality on top of his usual self.",
+                                   [("", "Off")] + [(k, v["name"]) for k, v in A.MODES.items()] +
+                                   ([("santa", "Santa")] if kept else []), now_on(), pick_att)
+                self._att_sync = lambda: att[-1].paint(now_on())
+                vrow["tg"] = self._toggle(inner, "attitude_voice", "Anime girl voice",
+                                          "Speaks in a voice that fits the attitude.",
+                                          A.voice_on, _anime_voice_set)
+                try:
+                    vrow["title"] = next(l for l in vrow["tg"].row[-1].findChildren(QLabel)
+                                         if l.text() == "Anime girl voice")
+                    voice_title(A.selected())
+                except Exception:
+                    pass
+                try:
+                    import voicevox_voice as VV
+                    vvt = self._toggle(inner, "voicevox_on", "Japanese voice",
+                                       "VOICEVOX:四国めたん.", VV.is_on, _vv_voice_set)
+                    vrow["vv"] = vvt
+                    ven = self._toggle(inner, "voicevox_english", "Attempt English", "", VV.english_on,
+                                       VV.set_english)
+                    vrow["en"] = ven
+                    try:
+                        ven.row[-1].layout().setContentsMargins(38, 6, 14, 8)
+                        for lab_ in ven.row[-1].findChildren(QLabel):
+                            if lab_.text() == "Attempt English":
+                                f_ = lab_.font()
+                                f_.setPointSizeF(9)
+                                lab_.setFont(f_)
+                                lab_.setStyleSheet(f"color: {self.C['dim']}; background: transparent;")
+                        if len(ven.row) > 1:
+                            ven.row[0].hide()
+                            ven.row = ven.row[1:]
+                    except Exception:
+                        pass
+                    vvt.toggled.connect(lambda on: self._quietly(lambda: [x.setVisible(bool(on))
+                                                                           for x in ven.row]))
+
+                    def get_vv(on, tg=vvt):
+                        if not on or VV.available():
+                            return True
+                        def finish(ok, msg, tg=tg):
+                            try:
+                                if ok:
+                                    tg.blockSignals(True)
+                                    tg.setChecked(True)
+                                    tg.blockSignals(False)
+                                    tg.note.hide()
+                                    if vrow.get("only_one"):
+                                        vrow["only_one"]()
+                                    self._quietly(lambda: show_voice_rows(A.selected()))
+                                elif not msg.startswith("Stopped"):
+                                    tg.note.setText(msg)
+                                    tg.note.setStyleSheet(f"color: {self.C['red']}; background: transparent;")
+                                    tg.note.show()
+                                else:
+                                    tg.note.hide()
+                            except Exception:
+                                pass
+
+                        def done(ok, msg):
+                            if ok:
+                                _vv_voice_set(True)
+                            try:
+                                self.bus.call.emit(lambda: finish(ok, msg))
+                            except Exception:
+                                pass
+                        try:
+                            import ui_voicevox
+                            ui_voicevox.open_card(self.window(), done)
+                        except Exception as e:
+                            print(f"[Settings] VOICEVOX card: {e}")
+                        return False
+                    vvt.ask = get_vv
+
+                    def only_one(other):
+                        if other is None or not other.isChecked():
+                            return
+                        other.blockSignals(True)
+                        other.setChecked(False)
+                        other.blockSignals(False)
+                        self._quietly(lambda: show_voice_rows(A.selected()))
+                    anime = vrow.get("tg")
+                    if anime is not None:
+                        anime.toggled.connect(lambda on: on and only_one(vvt))
+                        vvt.toggled.connect(lambda on: on and only_one(anime))
+                        vrow["only_one"] = lambda: only_one(anime)
+                        if anime.isChecked() and vvt.isChecked():
+                            only_one(anime)
+                            threading.Thread(target=lambda: A.set_voice(False), daemon=True).start()
+                except Exception as e:
+                    print(f"[Settings] VOICEVOX: {e}")
+                self._quietly(lambda: show_voice_rows(A.selected()))
+            except Exception as e:
+                print(f"[Settings] attitude: {e}")
+
+        def _christmas(self, v):
+            import holiday
+            import ui_snow
+            if not holiday.available():
+                return
+            n = v.count()
+            self._button(v, "Your present", "Open it by the end of December 25.", "Open", self._open_present)
+            box = [v.itemAt(i).widget() for i in range(n, v.count())]
+            season = holiday._now()["season"]
+
+            def what(which):
+                line = "Snow and a red and green pop-up" if which == "touches" else "You talk to Santa instead of Jarvis"
+                return (line + (" on Christmas." if season else ".") + (" Yours to keep." if holiday.owned() else ""))
+            rows = [(self._toggle(v, "holiday_touches", "Holiday touches", what("touches"), holiday.touches_on,
+                                  holiday.set_touches), holiday.touches_on, "touches")]
+            if season:
+                rows.append((self._toggle(v, "santa", "Santa", what("santa"), holiday.santa_on, holiday.set_santa),
+                             holiday.santa_on, "santa"))
+            for tg, _on, which in rows:
+                tg.candy = True
+                words = [x for x in tg.row[-1].findChildren(QLabel) if x.text()]
+                for l, col in zip(words, ("#86b3ea", "#7f95b3")):
+                    l.setStyleSheet(f"color: {col}; background: transparent; border: none;")
+                tg.what = words[1] if len(words) > 1 else None
+                ui_snow.Drift(tg.row[-1], tg, last=tg is rows[-1][0])
+
+            def look():
+                try:
+                    if not self.isVisible():
+                        return
+                    for x in box:
+                        x.setVisible(holiday.present())
+                    getattr(self, "_att_sync", lambda: None)()
+                    for tg, on_, which in rows:
+                        now = on_()
+                        if tg.what is not None and tg.what.text() != what(which):
+                            tg.what.setText(what(which))
+                        for x in tg.row:
+                            x.setVisible(holiday.available())
+                        if tg.isChecked() != now and not getattr(tg, "busy", False):
+                            tg.blockSignals(True)
+                            tg.setChecked(now)
+                            tg.blockSignals(False)
+                except RuntimeError:
+                    pass
+            for x in box:
+                x.setVisible(holiday.present())
+            tm = QTimer(self)
+            tm.timeout.connect(look)
+            tm.start(1500)
+
+        def _open_present(self):
+            win = self.window()
+            return "" if hasattr(win, "show_present") and win.show_present() else "Open Jarvis's window first."
+
         def _button(self, v, title, what, label, fn, first=False):
             if not first:
                 self._line(v)
@@ -620,6 +808,52 @@ if _QT:
             h.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
             v.addWidget(w)
             return b
+
+        def _city_row(self, v):
+            from PyQt6.QtWidgets import QLineEdit
+            import daily
+            self._line(v)
+            w, h, note = self._row_frame("Your city", "For the weather. Empty: he goes by your internet connection.")
+            box = QLineEdit(daily.home_name())
+            box.setPlaceholderText("City, state or country")
+            box.setFixedSize(210, 30)
+            box.setStyleSheet(f"QLineEdit {{ background: {self.C['bg']}; color: {self.C['text']}; border: 1px solid "
+                              f"{self.C['line']}; border-radius: 7px; padding: 0 10px; font: 9pt 'Segoe UI'; }}"
+                              f"QLineEdit:focus {{ border-color: {self.C['dim']}; }}")
+            box.note, box.saved = note, box.text()
+
+            def save():
+                if box.text().strip() == box.saved or getattr(box, "busy", False):
+                    return
+                box.busy, text = True, box.text().strip()
+                note.setText("Looking it up…")
+                note.setStyleSheet(f"color: {self.C['faint']}; background: transparent;")
+                note.show()
+
+                def go():
+                    try:
+                        msg = daily.set_home(text)
+                    except Exception as e:
+                        msg = f"NOT SAVED: {e}"
+                    self.bus.city.emit(box, msg)
+                threading.Thread(target=go, daemon=True, name="settings-city").start()
+            box.editingFinished.connect(save)
+            h.addWidget(box, 0, Qt.AlignmentFlag.AlignVCenter)
+            v.addWidget(w)
+            self._city_box = box
+
+        def _city_done(self, box, msg):
+            try:
+                import daily
+                bad = msg.startswith("NOT SAVED: ")
+                box.busy = False
+                if not bad:
+                    box.saved = daily.home_name()
+                    box.setText(box.saved)
+                box.note.setText(msg[11:] if bad else f"Saved: {box.saved}" if box.saved else "Cleared.")
+                box.note.setStyleSheet(f"color: {self.C['red' if bad else 'faint']}; background: transparent;")
+            except RuntimeError:
+                pass
 
         def refresh_report_badge(self):
             try:
@@ -708,6 +942,9 @@ if _QT:
                 print(f"[Settings] wake learning: {e}")
             self._toggle(v, "suggestions", "Suggestions", "Speaks up on his own with offers and heads-ups.",
                          lambda: _get("suggestions", True), lambda on: _set("suggestions", on))
+            self._toggle(v, "act_ahead", "Act ahead",
+                         "He does your obvious next step himself. Say \"fine, I'll use Netflix\" and he opens it.",
+                         lambda: bool(_cfg().get("act_ahead", False)), lambda on: _write("act_ahead", bool(on)))
             try:
                 import ask_style as _AS
                 self._toggle(v, "ask_out_loud", "Ask questions out loud", "He says his questions.",
@@ -720,6 +957,7 @@ if _QT:
             self._choice(v, "How much he talks", "", [("quiet", "Silent"), ("minimal", "Minimal"),
                                                       ("regular", "Regular"), ("talkative", "Talkative")],
                          _get("talk_mode", "regular"), lambda k: _set("talk_mode", k))
+            self._attitude_rows(v)
             self._toggle(v, "night_voice", "Night voice", "Talks quieter as your bedtime gets close.",
                          lambda: _get("night_voice", False), lambda on: _set("night_voice", on))
             import easy_interrupt
@@ -766,6 +1004,7 @@ if _QT:
                          _get("popup_style", "sphere"), lambda k: _set("popup_style", k))
             self._toggle(v, "control_center", "Quick actions", "The round button on the edge of the screen.",
                          lambda: _get("control_center", True), lambda on: _set("control_center", on))
+            self._christmas(v)
 
             self._power_section()
 
@@ -780,6 +1019,7 @@ if _QT:
                 opts.append((lock, f"{lock} min"))
             self._choice(v, "Auto-lock", "Never during a film, game or sound.", opts, lock,
                          lambda k: _set("auto_lock_min", k))
+            self._city_row(v)
 
             self._capabilities_section()
 
@@ -803,134 +1043,8 @@ if _QT:
 
             def exp_rows(inner):
                 for i, (key, title, what, get, setter) in enumerate(X._rows()):
-                    if key.startswith("attitude_"):
-                        continue
                     tg = self._toggle(inner, key, title + ("  · not built yet" if setter is None else ""), what,
                                       get, setter)
-                try:
-                    import attitude as A
-                    vrow = {}
-
-                    def voice_title(k):
-                        st = (A.MODES.get(k) or {}).get("voice") or {}
-                        lab = vrow.get("title")
-                        if lab is not None and st.get("label"):
-                            lab.setText(st["label"])
-
-                    def show_voice_rows(k):
-                        st = (A.MODES.get(k) or {}).get("voice") or {}
-                        for k_, vis in (("tg", bool(st) and not st.get("always")), ("vv", bool(st)),
-                                        ("en", bool(st) and vrow.get("vv") is not None and vrow["vv"].isChecked())):
-                            for x in (vrow[k_].row if vrow.get(k_) else []):
-                                x.setVisible(vis)
-
-                    def pick_att(k):
-                        msg = A.set_mode(k)
-                        if vrow.get("tg") is not None:
-                            def apply():
-                                for k_, on_ in (("tg", A.voice_on()), ("vv", _vv_is_on())):
-                                    t_ = vrow.get(k_)
-                                    if t_ is not None and t_.isChecked() != on_:
-                                        t_.blockSignals(True)
-                                        t_.setChecked(on_)
-                                        t_.blockSignals(False)
-                                show_voice_rows(k)
-                                voice_title(k)
-                            self._quietly(apply)
-                        return msg
-                    self._choice(inner, "Attitude", "A personality on top of his usual self.",
-                                 [("", "Off")] + [(k, v["name"]) for k, v in A.MODES.items()],
-                                 A.selected(), pick_att)
-                    vrow["tg"] = self._toggle(inner, "attitude_voice", "Anime girl voice",
-                                              "Speaks in a voice that fits the attitude.",
-                                              A.voice_on, _anime_voice_set)
-                    try:
-                        vrow["title"] = next(l for l in vrow["tg"].row[-1].findChildren(QLabel)
-                                             if l.text() == "Anime girl voice")
-                        voice_title(A.selected())
-                    except Exception:
-                        pass
-                    try:
-                        import voicevox_voice as VV
-                        vvt = self._toggle(inner, "voicevox_on", "Japanese voice",
-                                           "VOICEVOX:四国めたん.", VV.is_on, _vv_voice_set)
-                        vrow["vv"] = vvt
-                        ven = self._toggle(inner, "voicevox_english", "Attempt English", "", VV.english_on,
-                                           VV.set_english)
-                        vrow["en"] = ven
-                        try:
-                            ven.row[-1].layout().setContentsMargins(38, 6, 14, 8)
-                            for lab_ in ven.row[-1].findChildren(QLabel):
-                                if lab_.text() == "Attempt English":
-                                    f_ = lab_.font()
-                                    f_.setPointSizeF(9)
-                                    lab_.setFont(f_)
-                                    lab_.setStyleSheet(f"color: {self.C['dim']}; background: transparent;")
-                            if len(ven.row) > 1:
-                                ven.row[0].hide()
-                                ven.row = ven.row[1:]
-                        except Exception:
-                            pass
-                        vvt.toggled.connect(lambda on: self._quietly(lambda: [x.setVisible(bool(on))
-                                                                               for x in ven.row]))
-
-                        def get_vv(on, tg=vvt):
-                            if not on or VV.available():
-                                return True
-                            def finish(ok, msg, tg=tg):
-                                try:
-                                    if ok:
-                                        tg.blockSignals(True)
-                                        tg.setChecked(True)
-                                        tg.blockSignals(False)
-                                        tg.note.hide()
-                                        if vrow.get("only_one"):
-                                            vrow["only_one"]()
-                                        self._quietly(lambda: show_voice_rows(A.selected()))
-                                    elif not msg.startswith("Stopped"):
-                                        tg.note.setText(msg)
-                                        tg.note.setStyleSheet(f"color: {self.C['bad']}; background: transparent;")
-                                        tg.note.show()
-                                    else:
-                                        tg.note.hide()
-                                except Exception:
-                                    pass
-
-                            def done(ok, msg):
-                                if ok:
-                                    _vv_voice_set(True)
-                                try:
-                                    self.bus.call.emit(lambda: finish(ok, msg))
-                                except Exception:
-                                    pass
-                            try:
-                                import ui_voicevox
-                                ui_voicevox.open_card(self.window(), done)
-                            except Exception as e:
-                                print(f"[Settings] VOICEVOX card: {e}")
-                            return False
-                        vvt.ask = get_vv
-
-                        def only_one(other):
-                            if other is None or not other.isChecked():
-                                return
-                            other.blockSignals(True)
-                            other.setChecked(False)
-                            other.blockSignals(False)
-                            self._quietly(lambda: show_voice_rows(A.selected()))
-                        anime = vrow.get("tg")
-                        if anime is not None:
-                            anime.toggled.connect(lambda on: on and only_one(vvt))
-                            vvt.toggled.connect(lambda on: on and only_one(anime))
-                            vrow["only_one"] = lambda: only_one(anime)
-                            if anime.isChecked() and vvt.isChecked():
-                                only_one(anime)
-                                threading.Thread(target=lambda: A.set_voice(False), daemon=True).start()
-                    except Exception as e:
-                        print(f"[Settings] VOICEVOX: {e}")
-                    self._quietly(lambda: show_voice_rows(A.selected()))
-                except Exception as e:
-                    print(f"[Settings] attitude: {e}")
                 bg, ask = self.toggles.get("background"), self.toggles.get("brain_ask_first")
                 if bg is not None and ask is not None:
                     def show_ask(on, rows=ask.row):
@@ -949,7 +1063,7 @@ if _QT:
                     import wake_clips as _WC
                     if _WC.available():
                         self._toggle(inner, "wake_clips", "Learn from wake mistakes",
-                                     "Saves short clips when he mishears his name.", _WC.is_on, _WC.set_on)
+                                     "Saves short clips when he mishears his name, and some when he gets it right.", _WC.is_on, _WC.set_on)
                         self._button(inner, "Wake clips", "The saved clips, kept for two weeks.", "Open",
                                      _WC.open_folder)
                 except Exception as e:
@@ -1319,7 +1433,7 @@ if _QT:
                 cur = box.currentData() or B.exact_model() or B._model_of(B.smartness())
                 rows = list(B.OFFERED)
                 if f == "value":
-                    rows = sorted([c for c in rows if c[8] and c[8] != "retiring Nov 30"], key=lambda c: c[3] + c[7])
+                    rows = sorted([c for c in rows if c[8] and not c[8].startswith("retiring")], key=lambda c: c[3] + c[7])
                 elif f in B.FAMILIES:
                     rows = [c for c in rows if c[2] == f]
                 if cur not in [c[0] for c in rows]:
@@ -1599,13 +1713,7 @@ def _discord_installed() -> bool:
 
 
 def _save_flag(name: str, on: bool):
-    try:
-        p = Path(__file__).resolve().parent / "config" / "api_keys.json"
-        d = json.loads(p.read_text(encoding="utf-8"))
-        d[name] = bool(on)
-        p.write_text(json.dumps(d, indent=4), encoding="utf-8")
-    except Exception as e:
-        print(f"[Settings] couldn't save {name}: {e}")
+    _write(name, bool(on))
 
 
 def _vv_is_on() -> bool:

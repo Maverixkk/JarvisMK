@@ -8,8 +8,8 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 FILE = BASE / "config" / "terms_agreed.json"
 
-VERSION = 11
-DATE = "December 8, 2026"
+VERSION = 12
+DATE = "December 22, 2026"
 TITLE = "Before you use Jarvis"
 LEAD = ("Jarvis is your assistant on this PC. To help you, he needs to hear you and see what's on your screen, so this "
         "explains plainly what he does, what he doesn't do, and what he can't do. Nothing starts until you agree.")
@@ -77,8 +77,8 @@ SECTIONS = [
         "(each update is signed, and one that isn't is thrown away), and tells you. It installs only when you say "
         "so, and your keys, settings and memory are kept. You can still install an update file you're given.",
         "- Shared wake word learning (off unless you turn it on, Settings > Talking: \"Help him hear everyone\"): "
-        "when he gets his name wrong, he keeps a short clip of that moment on this PC (see section 5), learns from it "
-        "on this PC, and sends only the numbers he learned (about 1 KB, never sound, words or clips) through "
+        "when he gets his name wrong, and some of the times he gets it right, he keeps a short clip of that moment on "
+        "this PC (see section 5), learns from it on this PC, and sends only the numbers he learned (about 1 KB, never sound, words or clips) through "
         "Google's Firebase. We combine everyone's numbers and send the result back to every Jarvis. The numbers "
         "are tied to a random ID, not your name, and are deleted once they've been combined. You can turn it off "
         "at any time.",
@@ -123,9 +123,9 @@ SECTIONS = [
         "- In live camera mode he also listens and answers without hearing \"Jarvis\".",
         "- If you train his voice, recordings of you reading lines are kept on this PC. If you set up the voice "
         "check, a voice print of you is kept on this PC.",
-        "- If wake word learning is on, he saves a few seconds of sound (and the words he heard) only at the moments "
-        "he gets his name wrong: waking when no one said \"Jarvis\", missing it, or nearly waking. These clips "
-        "stay on this PC, are never sent anywhere, and go to the Recycle Bin after two weeks. They can include "
+        "- If wake word learning is on, he saves a few seconds of sound (and the words he heard) when he gets his "
+        "name wrong: waking when no one said \"Jarvis\", missing it, or nearly waking. He also saves about 1 in 4 of "
+        "the times he gets it right, so he learns what right sounds like. These clips stay on this PC, are never sent anywhere, and go to the Recycle Bin after two weeks. They can include "
         "other people's voices.",
         "- Phone voice notes are turned into text, then the sound file is deleted.",
         "- He can mistake someone else's voice, a video or a call for you, and act on it.",
@@ -328,11 +328,12 @@ def heard_lines() -> dict:
         }
     return {
         "@HEARD_SHORT": "He listens for \"Jarvis\". What he hears that isn't for him is forgotten within a minute and "
-                        "never saved.",
+                        "never saved, except wake word clips if you turn on wake word learning.",
         "@HEARD_CANT": "- Keep what he hears that isn't for him. It's never saved: not in his log, his memory or his "
-                       "notes. His log only notes that he heard some words.",
+                       "notes. His log only notes that he heard some words. The only exception is wake word clips, if "
+                       "wake word learning is on (section 5).",
         "@HEARD_LONG": "- What he hears that isn't for him (you talking to someone else, people in the room, a call or a "
-                       "video) is never saved. He holds the last minute of it in memory only, so he can tell you're "
+                       "video) is never saved, except in wake word clips if wake word learning is on (see below). He holds the last minute of it in memory only, so he can tell you're "
                        "talking to someone else and stay quiet, then forgets it. If you ask him something within that "
                        "minute, it can be sent along with your request to your AI company, so the AI knows to ignore "
                        "it.",

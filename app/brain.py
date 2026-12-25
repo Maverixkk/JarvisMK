@@ -241,6 +241,11 @@ def _write_graph_colors(v: Path):
     _safe_write(g, json.dumps(data, indent=2))
 
 
+def _find_note(v: Path, title: str) -> Path | None:
+    return next((p for p in v.rglob(f"{title}.md")
+                 if not {"_Archive", ".trash", ".obsidian"} & set(p.relative_to(v).parts[:-1])), None)
+
+
 def touch(name: str, folder: str, line: str | None = None) -> str:
     v = vault()
     title = _title(name)
@@ -250,7 +255,7 @@ def touch(name: str, folder: str, line: str | None = None) -> str:
     with _lock:
         d = v / folder
         d.mkdir(parents=True, exist_ok=True)
-        existing = next(v.rglob(f"{title}.md"), None)
+        existing = _find_note(v, title)
         f = existing or d / f"{title}.md"
         if not f.exists():
             _safe_write(f, f"# {title}\n\nType: [[{hub}]]\n\n## Mentions\n")
@@ -413,7 +418,7 @@ def expand_shortcuts(text: str) -> tuple[str, bool]:
             return meaning, True
         if len(p.split()) >= 2 and "(" not in meaning and len(meaning) <= 60 and \
                 re.search(rf"\b{re.escape(phrase)}\b", out, flags=re.I):
-            out = re.sub(rf"\b{re.escape(phrase)}\b", meaning, out, flags=re.I)
+            out = re.sub(rf"\b{re.escape(phrase)}\b", lambda _m: meaning, out, flags=re.I)
             hit = True
     return out, hit
 
@@ -470,6 +475,91 @@ def _same_point(a: str, b: str) -> bool:
     return shared >= 4 and shared / min(len(wa), len(wb)) >= 0.75
 
 
+def _plain(row: str) -> str:
+    s = re.sub(r"\[\[([^\]|]+)(\|[^\]]+)?\]\]", r"\1", row or "")
+    return re.split(r"\s{2,}", s.strip().lstrip("-").strip())[0]
+
+
+_NEGATIVE = re.compile(r"\b(?:never|not|no|don'?t|doesn'?t|isn'?t|won'?t|dislikes?|hates?|avoids?|stop|without)\b", re.I)
+
+
+def _names(text: str, topics=()) -> set:
+    words = re.findall(r"[A-Za-z][\w']*", text)
+    out = {w.lower() for w in words[1:] if w[0].isupper() and len(w) > 1 and not w.isupper()}
+    if words and words[0].lower() in {x.lower() for t in topics for x in re.findall(r"[\w']+", t)}:
+        out.add(words[0].lower())
+    return out - _STOP
+
+
+def _other_subject(row: str, statement: str, topics=()) -> bool:
+    a = _names(_plain(row), re.findall(r"\[\[([^\]|]+)", row))
+    b = _names(statement, topics)
+    return bool(a - b) and bool(b - a)
+
+
+def _shortcut_name(text: str) -> str:
+    m = re.match(r"[\"']?(.+?)[\"']?\s*(?:=|→|->|\bmeans\b)\s*\S", text)
+    return re.sub(r"\s+", " ", m.group(1).lower()).strip() if m else ""
+
+
+def _settle(rows: list, statement: str, section: str, olds: list, topics=(), dated: bool = False):
+    group = lambda s: s if s in ("Shortcuts", "My Opinions") else ""
+    gone, known, sec, mine = set(), False, "", []
+    for i, r in enumerate(rows):
+        if r.startswith("## "):
+            sec = r[3:].strip()
+        elif r.startswith("- ") and group(sec) == group(section):
+            mine.append(i)
+    for o in olds:
+        lines = [i for i, r in enumerate(rows) if r.startswith("- ")]
+        gone.update([i for i in lines if _norm(rows[i]) == _norm(o)] or
+                    [i for i in lines if _similar(rows[i], o) > 0.8])
+    name = _shortcut_name(statement) if section == "Shortcuts" else ""
+    for i in mine:
+        r = rows[i]
+        if i in gone:
+            continue
+        if name:
+            if _shortcut_name(_plain(r)) == name:
+                if _norm(r) == _norm(statement):
+                    known = True
+                else:
+                    gone.add(i)
+            continue
+        if _other_subject(r, statement, topics):
+            continue
+        if _similar(r, statement) > 0.86:
+            old = _plain(r)
+            same_way = bool(_NEGATIVE.search(old)) == bool(_NEGATIVE.search(statement))
+            if same_way and re.findall(r"\d+", old) == re.findall(r"\d+", statement):
+                known = True
+            elif not (same_way and dated):
+                gone.add(i)
+        elif _same_point(r, statement):
+            gone.add(i)
+    return [r for i, r in enumerate(rows) if i not in gone], known, [rows[i] for i in sorted(gone)]
+
+
+def _drop_copies(v: Path, gone: list, keep: str = ""):
+    for row in gone:
+        words = _plain(row)
+        if not words or words == keep:
+            continue
+        needle = f" {words} (from [[Jarvis Memory]])"
+        for t in set(re.findall(r"\[\[([^\]|]+)", row)):
+            try:
+                with _lock:
+                    f = _find_note(v, _safe(t))
+                    if not f or f.name == _MEM_NAME:
+                        continue
+                    lines = f.read_text(encoding="utf-8").split("\n")
+                    left = [x for x in lines if not (x.startswith("- ") and x.endswith(needle))]
+                    if len(left) != len(lines):
+                        _safe_write(f, "\n".join(left))
+            except Exception as e:
+                print(f"[Brain] ⚠ topic copy: {e}")
+
+
 def forget_matching(pattern: str) -> int:
     v = vault()
     if not v:
@@ -484,6 +574,8 @@ def forget_matching(pattern: str) -> int:
         keep = [r for r in rows if not (r.startswith("- ") and rx.search(r))]
         if len(keep) != len(rows):
             _safe_write(mem, "\n".join(keep))
+    if len(keep) != len(rows):
+        _drop_copies(v, [r for r in rows if r.startswith("- ") and rx.search(r)])
     return len(rows) - len(keep)
 
 
@@ -536,7 +628,7 @@ def against_them(statement: str) -> bool:
 def learn(kind: str, statement: str, topics: list[str] | None = None, replaces: str = "",
           persona: str | None = None) -> str:
     v = vault()
-    statement = (statement or "").strip()
+    statement = re.sub(r"\s+", " ", statement or "").strip()
     if not v or not statement:
         return "Couldn't save that (no second brain folder)." if not v else "Nothing to save."
     if (kind or "").lower() in ("lesson", "preference", "rule") and len(statement.split()) < 4:
@@ -568,40 +660,36 @@ def learn(kind: str, statement: str, topics: list[str] | None = None, replaces: 
                     learn("shortcut", f"{k} = {rhs}", replaces=f"{k} = ")
     ensure_structure()
     section = KIND_TO_SECTION.get((kind or "fact").lower(), "Facts")
+    olds = [x for x in re.split(r"\s*\|\|\s*", replaces or "") if x.strip()]
+    dated = (kind or "fact").lower() in _DATED_KINDS
+
+    def settled():
+        return _settle(_read_mem(v).split("\n"), statement, section, olds, topics or (), dated)
     with _lock:
-        mem = v / "Jarvis Memory.md"
-        text = _read_mem(v)
-        rows = text.split("\n")
-        olds = [x for x in re.split(r"\s*\|\|\s*", replaces or "") if x.strip()]
-        if olds:
-            before = len(rows)
-            rows = [r for r in rows if not (r.startswith("- ") and any(_similar(r, o) > 0.8 for o in olds))]
-            if len(rows) < before:
-                print(f"[Brain] 🧹 replaced {before - len(rows)} outdated memory line(s)")
-        same = [r for r in rows if r.startswith("- ") and _same_point(r, statement)]
-        if same:
-            rows = [r for r in rows if r not in same]
-            print(f"[Brain] 🔁 merged {len(same)} near-duplicate memory line(s)")
-            replaces = replaces or "merged"
-        if any(r.startswith("- ") and _similar(r, statement) > 0.86 for r in rows):
-            if replaces:
-                _safe_write(mem, "\n".join(rows))
-            return "Already in memory. Don't mention it — just carry on."
-        text = "\n".join(rows)
+        known = settled()[1]
     links = []
-    for t in topics or []:
+    for t in (topics or []) if not known else []:
         folder = KIND_FOLDER.get((kind or "").lower(), "Topics")
         links.append(touch(t, folder, f"{statement} (from [[Jarvis Memory]])"))
     line = f"- {statement}" + (f"  {' '.join(links)}" if links else "") + f"  _({_today()})_"
     with _lock:
-        m = re.search(rf"^## {section}\s*$", text, flags=re.M)
-        if not m:
-            text = text.rstrip("\n") + f"\n\n## {section}\n\n"
+        rows, known, gone = settled()
+        text = "\n".join(rows)
+        if not known:
             m = re.search(rf"^## {section}\s*$", text, flags=re.M)
-        nxt = re.search(r"^## ", text[m.end():], flags=re.M)
-        cut = m.end() + (nxt.start() if nxt else len(text) - m.end())
-        block = text[:cut].rstrip("\n") + "\n" + line + "\n\n"
-        _safe_write(v / "Jarvis Memory.md", block + text[cut:].lstrip("\n"))
+            if not m:
+                text = text.rstrip("\n") + f"\n\n## {section}\n\n"
+                m = re.search(rf"^## {section}\s*$", text, flags=re.M)
+            nxt = re.search(r"^## ", text[m.end():], flags=re.M)
+            cut = m.end() + (nxt.start() if nxt else len(text) - m.end())
+            text = text[:cut].rstrip("\n") + "\n" + line + "\n\n" + text[cut:].lstrip("\n")
+        if gone or not known:
+            _safe_write(v / _MEM_NAME, text)
+    if gone:
+        print(f"[Brain] 🔁 replaced {len(gone)} older memory line(s)")
+        _drop_copies(v, gone, keep=statement)
+    if known:
+        return "Already in memory. Don't mention it — just carry on."
     _note_saved(statement, persona)
     related = _related_lines(statement)
     if related:

@@ -476,7 +476,12 @@ def set_bedtime(at: str = "", nightly: bool = False, off: bool = False) -> str:
         hm = _parse_clock(at)
         if not hm:
             return "What time? Say something like 'kick me off at 11'."
-        d["bedtime"] = {"h": hm[0], "m": hm[1], "nightly": bool(nightly), "set": _today(), "said": []}
+        now = datetime.datetime.now()
+        first = now.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+        if first <= now:
+            first += datetime.timedelta(days=1)
+        d["bedtime"] = {"h": hm[0], "m": hm[1], "nightly": bool(nightly), "set": _today(), "said": [],
+                        "until": first.timestamp() + 3 * 3600}
         _save(d)
     return (f"Okay. I'll warn you 10 minutes before {_when_words(*hm)}, and again at {_when_words(*hm)}"
             + (" every night." if nightly else " tonight.") + " I won't close anything.")
@@ -487,6 +492,12 @@ def _bedtime_check(notice, now=None):
     d = _load()
     b = d.get("bedtime")
     if not b:
+        return
+    if not b.get("nightly") and b.get("until") and now.timestamp() > b["until"]:
+        with _lock:
+            d = _load()
+            d.pop("bedtime", None)
+            _save(d)
         return
     target = now.replace(hour=b["h"], minute=b["m"], second=0, microsecond=0)
     if target - now > datetime.timedelta(hours=12):

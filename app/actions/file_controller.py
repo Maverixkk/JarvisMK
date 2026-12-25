@@ -11,9 +11,22 @@ def where(raw: str) -> Path:
     word = (raw or "").strip()
     if word.lower() == "home":
         return Path.home()
-    if word.lower() in PLACES:
-        return Path.home() / word.capitalize()
-    return Path(word).expanduser()
+    p = Path(word).expanduser()
+    if p.is_absolute() or not word:
+        return p
+    first, *rest = p.parts
+    from actions.winutil import folder
+    base = folder(first) if first.lower() in PLACES else Path.home() / ("" if first.lower() == "home" else first)
+    return base.joinpath(*rest)
+
+
+def _keep(target: Path) -> str:
+    t = target.resolve()
+    from actions.winutil import folder
+    home = Path.home().resolve()
+    if t == Path(t.anchor) or t == home or t in home.parents or t in [folder(p).resolve() for p in PLACES]:
+        return f"I won't move, rename or delete {target} itself. Which file or folder inside it?"
+    return ""
 
 
 def human_size(n: float) -> str:
@@ -40,6 +53,12 @@ def to_recycle_bin(target: Path) -> bool:
                     ("hMap", ctypes.c_void_p), ("title", wintypes.LPCWSTR)]
     op = _Op(None, 3, str(target.resolve()) + "\0", None, 0x40 | 0x10 | 0x4 | 0x400, False, None, None)
     return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not target.exists()
+
+
+def put_old_in_bin(target: Path) -> bool:
+    if not target.is_file() or target.stat().st_size == 0:
+        return True
+    return to_recycle_bin(target)
 
 
 def _list(folder: Path) -> str:
@@ -77,9 +96,14 @@ def _delete(target: Path) -> str:
 def _move_or_copy(src: Path, dest_raw: str, copy: bool) -> str:
     if not src.exists():
         return f"Source not found: {src}"
+    if not dest_raw.strip():
+        return "Where should it go? Nothing was moved or copied."
     dest = where(dest_raw)
     if dest.is_dir():
         dest = dest / src.name
+    if dest.exists():
+        return (f"NOT DONE: there's already something called '{dest.name}' in {dest.parent}, so I left both alone. "
+                "Ask which one to keep, or give the new one another name.")
     dest.parent.mkdir(parents=True, exist_ok=True)
     if copy:
         (shutil.copytree if src.is_dir() else shutil.copy2)(str(src), str(dest))
@@ -94,7 +118,7 @@ def _rename(target: Path, new_name: str) -> str:
     if not new_name:
         return "What should the new name be?"
     new = target.with_name(new_name)
-    if new.exists():
+    if new.exists() and not new.samefile(target):
         return f"There's already something called '{new_name}' there."
     target.rename(new)
     return f"Renamed {target.name} to {new_name}."
@@ -111,6 +135,8 @@ def _read(target: Path, limit: int = 3000) -> str:
 
 def _write(target: Path, text: str, append: bool) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
+    if not append and not put_old_in_bin(target):
+        return f"NOT DONE: I couldn't keep a copy of the old {target.name}, so I left it as it was."
     with open(target, "a" if append else "w", encoding="utf-8") as fh:
         fh.write(text)
     return f"{'Appended to' if append else 'Written to'}: {target.name}"
@@ -177,12 +203,18 @@ def file_controller(parameters: dict, response=None, player=None, session_memory
         if action == "list":
             said = _list(base)
         elif action == "create_file":
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(str(p.get("content") or ""), encoding="utf-8")
-            said = f"File created: {target.name}"
+            if target.exists():
+                said = (f"NOT DONE: {target.name} is already there ({target}). Ask before replacing it (write), or use "
+                        "another name.")
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(str(p.get("content") or ""), encoding="utf-8")
+                said = f"File created: {target}"
         elif action == "create_folder":
             target.mkdir(parents=True, exist_ok=True)
             said = f"Folder created: {target}"
+        elif action in ("delete", "move", "rename") and _keep(target):
+            said = _keep(target)
         elif action == "delete":
             said = _delete(target) if p.get("confirmed") else _ask_before_deleting(target)
         elif action in ("move", "copy"):

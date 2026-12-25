@@ -22,6 +22,7 @@ def _post(url: str, body: dict) -> dict:
 
 def _plain(md: str):
     text, styles, at = "", [], 1
+    size = lambda x: len(x.encode("utf-16-le")) // 2
     for raw in (md or "").splitlines():
         s = raw.rstrip()
         m = re.match(r"(#{1,3})\s+(.*)", s.strip())
@@ -33,9 +34,9 @@ def _plain(md: str):
         s = re.sub(r"\*\*([^*]+)\*\*|\*([^*]+)\*", lambda x: x.group(1) or x.group(2), s)
         line = s + "\n"
         if style:
-            styles.append((at, at + len(line), style))
+            styles.append((at, at + size(line), style))
         text += line
-        at += len(line)
+        at += size(line)
     return text, styles
 
 

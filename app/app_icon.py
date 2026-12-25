@@ -49,6 +49,7 @@ def tag_shortcut(lnk: Path, aumid: str = AUMID) -> bool:
         import pythoncom
         from win32com.shell import shell
         from win32com.propsys import propsys, pscon
+        pythoncom.CoInitialize()
         link = pythoncom.CoCreateInstance(shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER,
                                           shell.IID_IShellLink)
         pf = link.QueryInterface(pythoncom.IID_IPersistFile)
@@ -68,6 +69,14 @@ def tag_shortcut(lnk: Path, aumid: str = AUMID) -> bool:
         return False
 
 
+def _is_his(proc) -> bool:
+    try:
+        exe = Path(proc.exe())
+        return exe.name.lower().startswith(("python", "jarvis")) or BASE in exe.parents
+    except Exception:
+        return False
+
+
 def name_sound_now(name: str = "Jarvis") -> int:
     import comtypes
     from pycaw.pycaw import AudioUtilities
@@ -75,12 +84,16 @@ def name_sound_now(name: str = "Jarvis") -> int:
     comtypes.CoInitialize()
     try:
         me = psutil.Process()
-        mine = {me.pid} | {c.pid for c in me.children(recursive=True)}
+        mine = {me.pid} | {c.pid for c in me.children(recursive=True) if _is_his(c)}
         ico = icon_path()
         done = 0
         for s in AudioUtilities.GetAllSessions():
             try:
                 if s.ProcessId not in mine:
+                    if ico and s.ProcessId and s._ctl.GetIconPath() == f"{ico},0" and not _is_his(psutil.Process(s.ProcessId)):
+                        s._ctl.SetIconPath("", None)
+                        if s._ctl.GetDisplayName() == name:
+                            s._ctl.SetDisplayName("", None)
                     continue
                 if s._ctl.GetDisplayName() != name:
                     s._ctl.SetDisplayName(name, None)

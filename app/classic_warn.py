@@ -9,6 +9,7 @@ NUDGE_TEXT = ("Classic is barely updated and is more buggy and worse feeling in 
 NUDGE_ROUND = 1
 NUDGE_KEY = "classic_nudge_round"
 ANSWER = [None]
+RUNNING = [None]
 RESTART = [None]
 
 
@@ -85,6 +86,20 @@ def ask(parent=None) -> bool:
     if ok:
         _mark_seen()
     return ok
+
+
+def restart_now(parent, look: str) -> bool:
+    if look == RUNNING[0]:
+        return False
+    if ANSWER[0] is not None:
+        return bool(ANSWER[0])
+    name = "Classic" if look == "nov3" else "Graphite"
+    try:
+        return _box(parent, "Restart Jarvis?", f"He needs a quick restart to switch to {name}.", "Not now", "Restart",
+                    go_main=True)
+    except Exception as e:
+        print(f"[Classic] couldn't ask about the restart: {e}")
+        return False
 
 
 def _cfg_path():

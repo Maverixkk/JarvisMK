@@ -37,9 +37,13 @@ def _save_state(d: dict):
         print(f"[Watchdog] couldn't save: {e}")
 
 
+def _bare(target: str) -> str:
+    return re.sub(r"[^a-z0-9 .]", "", (target or "").lower()).strip()
+
+
 def muted(kind: str, target: str = "") -> bool:
     m = set(_state().get("muted") or [])
-    return kind in m or f"{kind}:{(target or '').lower()}" in m or "all" in m
+    return kind in m or f"{kind}:{_bare(target)}" in m or "all" in m
 
 
 def _drives_to_watch() -> list[str]:
@@ -66,7 +70,7 @@ def watchdog_quiet(action: str = "mute", what: str = "disk", target: str = "", *
          "steam": "downloads", "cpu": "hogs", "hog": "hogs", "apps": "hogs", "everything": "all"}.get(w, w)
     if w not in ("disk", "downloads", "hogs", "all") and a != "list":
         return "Which warning? disk (a drive filling up), downloads (stuck Steam downloads), hogs (CPU hogs) or all."
-    t = re.sub(r"[^a-z0-9 .]", "", (target or "").lower()).strip()
+    t = _bare(target)
     if w == "disk" and t:
         t = t.replace("drive", "").strip()[:1]
     key = f"{w}:{t}" if t else w

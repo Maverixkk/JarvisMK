@@ -29,7 +29,7 @@ def names() -> list[str]:
     return list(ppl) + [a for p in ppl.values() for a in p.get("aliases", [])]
 
 
-def find(name: str):
+def find(name: str, exact: bool = False):
     if not name:
         return None, None
     ppl = _load().get("people", {})
@@ -41,6 +41,8 @@ def find(name: str):
                 table[_norm(k)] = n
     if q in table:
         return table[q], ppl[table[q]]
+    if exact:
+        return None, None
     close = difflib.get_close_matches(q, list(table), n=1, cutoff=0.82)
     if close:
         return table[close[0]], ppl[table[close[0]]]
@@ -61,7 +63,7 @@ def contacts(action: str = "find", name: str = "", discord: str = "", email: str
         if action in ("add", "update", "set"):
             if not name:
                 return "Need a name."
-            key, rec = find(name)
+            key, rec = find(name, exact=True)
             key = key or (name.strip().title() if name.strip().islower() else name.strip())
             rec = ppl.setdefault(key, rec or {})
             if discord:
@@ -77,9 +79,10 @@ def contacts(action: str = "find", name: str = "", discord: str = "", email: str
             _save(d)
             return f"Saved {key}: " + json.dumps(rec)
         if action in ("remove", "delete"):
-            key, _ = find(name)
+            key, _ = find(name, exact=True)
             if not key:
-                return f"No contact called {name}."
+                near = find(name)[0]
+                return f"No contact called {name}." + (f" There is {near}: remove that one?" if near else "")
             ppl.pop(key, None)
             _save(d)
             return f"Removed {key}."

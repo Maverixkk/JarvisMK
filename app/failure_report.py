@@ -102,13 +102,24 @@ def _errors(max_lines: int = 400) -> str:
     return "\n".join(out[-max_lines:]) or "(no errors logged)"
 
 
+_QUOTED = re.compile(r"""(?<![A-Za-z0-9])(['"])(?=[^'"]*\s).{6,}?\1(?![A-Za-z0-9])""")
+
+
 def _warnings(max_lines: int = 150) -> str:
     lines = []
     for name in ("jarvis_log_prev.txt", "jarvis_log.txt"):
+        talk = False
         try:
             for line in _read_new(name).splitlines():
-                if re.search(r"\b(You|Jarvis):|💬|🗣|command:|heard|What happened|Raw", line):
+                if re.search(r"\b(You|Jarvis):|💬|🗣|🔧|📣|🔔|📝|command:|heard|What happened|Raw|"
+                             r"^\[(?:WebSearch|YouTube)\] (?:\w+: |playing )", line):
+                    talk = True
                     continue
+                talk = talk and not line.startswith("[")
+                if talk:
+                    continue
+                line = re.sub(r"(?i)\b(said|asked|not sent)\b:?.*", r"\1 (left out)", line)
+                line = _QUOTED.sub("(left out)", line)
                 if re.search(r"⚠|✗|failed|Failed|error|Error|couldn't|timed out|Traceback", line):
                     lines.append(line[:250])
         except Exception:

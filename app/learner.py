@@ -133,6 +133,7 @@ def _kick(context: int):
 
 def _run(context: int):
     global _last_run
+    new = []
     try:
         with _lock:
             new = [x for x in _buf if not x.get("seen")]
@@ -153,6 +154,10 @@ def _run(context: int):
             print(f"[Learner] 🧠 learned {len(items)}: " + " | ".join(i["statement"][:70] for i in items[:4]))
     except Exception as e:
         print(f"[Learner] ⚠️ {e}")
+        with _lock:
+            for x in new:
+                x["tries"] = x.get("tries", 0) + 1
+                x["seen"] = x["tries"] >= 3
     finally:
         _busy.clear()
 
@@ -292,6 +297,12 @@ def start():
         time.sleep(240)
         if not brain.vault():
             return
+        try:
+            import no_ai
+            if no_ai.on():
+                return
+        except Exception:
+            pass
         state_f = brain.BASE_DIR / "config" / "reflected.json"
         try:
             done = json.loads(state_f.read_text(encoding="utf-8"))

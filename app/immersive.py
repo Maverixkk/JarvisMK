@@ -53,7 +53,7 @@ def idle_seconds() -> float:
     info.cbSize = ctypes.sizeof(info)
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
         return 0.0
-    return (ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 1000.0
+    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
 
 
 def on_youtube_feed(title: str, proc: str) -> bool:

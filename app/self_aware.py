@@ -157,6 +157,18 @@ def _sc_set(v):
         raise ValueError(r)
 
 
+def _holiday_get():
+    import holiday
+    return holiday.touches_on()
+
+
+def _holiday_set(v):
+    import holiday
+    no = holiday.set_touches(_b(v))
+    if no:
+        raise ValueError("that was only for Christmas")
+
+
 SETTINGS = {
     "wake_word": ("listening for 'Jarvis' (off = the talk key / typing only)", _cfg_bool("wake_word_on"),
                   lambda v: _write("wake_word_on", _b(v))),
@@ -176,6 +188,8 @@ SETTINGS = {
     "popup_style": ("the pop-up's look: halo | sphere | reactor", lambda: _cfg().get("dot_style", "sphere"),
                     lambda v: _write("dot_style", "halo" if "halo" in str(v).lower() else "reactor" if "react" in str(v).lower() else "sphere")),
     "control_center": ("the round Quick actions button on screen", _cc_get, _cc_set),
+    "holiday_touches": ("snow on December 24 and 25, a red and green pop-up and a merry Christmas on the 25th", _holiday_get,
+                        _holiday_set),
     "night_voice": ("talks quieter as your bedtime gets close", _nv_get, _nv_set),
     "start_with_windows": ("starts when the PC starts", _boot_get, _boot_set),
     "speaker_check": ("only obeys your voice (hidden; only when asked)", _sc_get, _sc_set),
@@ -291,11 +305,13 @@ def _cached(key, secs, fn):
 
 
 def _online():
-    try:
-        socket.create_connection(("1.1.1.1", 53), timeout=1.5).close()
-        return True
-    except OSError:
-        return False
+    for where in (("1.1.1.1", 53), ("1.1.1.1", 443), ("www.google.com", 443)):
+        try:
+            socket.create_connection(where, timeout=1.5).close()
+            return True
+        except OSError:
+            continue
+    return False
 
 
 def problems() -> list[str]:
@@ -522,7 +538,7 @@ DECLARATIONS = [{
                     "or that you didn't do something. 'set' (name, value) = change one of your own settings: "
                     "wake_word, suggestions, talk_mode (minimal|silent|regular|talkative), easy_interrupt, "
                     "auto_lock_min (0 = off), unlock_alerts, message_readback, clip_recorder, status_dot, popup_style, "
-                    "control_center, night_voice, start_with_windows, speaker_check (only when asked). 'log' = "
+                    "control_center, holiday_touches, night_voice, start_with_windows, speaker_check (only when asked). 'log' = "
                     "everything you did on your own in the last 24 h. Changing something on your OWN initiative "
                     "(asked=false) needs a why, never overrides what they set themselves, and the trust ones are "
                     "suggest-only — the tool tells you. 'wake' = wake the PC's screen ('turn my PC "

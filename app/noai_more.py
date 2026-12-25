@@ -401,7 +401,7 @@ def _small_talk(t: str, raw: str):
     if re.fullmatch(r"(?:good job|nice job|great job|well done|nice work|good work|nice one|perfect|awesome|"
                     r"you'?re (?:the best|awesome|great)|good boy|love you|i love you)", r0):
         return ("thanked", random.choice(["Thank you, sir.", "Happy to help.", "Anytime, sir."]))
-    if re.fullmatch(r"who are you|what are you|what(?:'s| is) your name|who am i talking to|introduce yourself", r0):
+    if re.fullmatch(r"(?:and )?you are|who (?:are|r) (?:you|u)|what are you|what(?:'s| is) your name|who am i talking to|introduce yourself", r0):
         return ("who am I", "I'm Jarvis, your assistant on this PC. Keyless mode is on, so I'm running on my instant "
                             "commands.")
     if re.fullmatch(r"(?:tell me|say|give me|know|got) (?:a |another |one more |any )?(?:joke|jokes|funny joke|dad joke)"

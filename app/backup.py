@@ -32,31 +32,38 @@ def make(now: datetime.datetime | None = None) -> str:
         DEST.mkdir(exist_ok=True)
         out = DEST / f"Jarvis backup {now:%Y-%m-%d}.zip"
         tmp = out.with_suffix(".part")
-        n = 0
+        n, missed = 0, 0
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             v = _vault()
             if v and Path(v).exists():
                 for p in Path(v).rglob("*"):
-                    if p.is_file() and ".trash" not in p.parts and "workspace" not in p.name \
-                            and p.stat().st_size <= MAX_FILE:
-                        z.write(p, "vault/" + p.relative_to(v).as_posix())
-                        n += 1
+                    try:
+                        if p.is_file() and ".trash" not in p.parts and "workspace" not in p.name \
+                                and p.stat().st_size <= MAX_FILE:
+                            z.write(p, "vault/" + p.relative_to(v).as_posix())
+                            n += 1
+                    except (OSError, ValueError):
+                        missed += 1
             cfg = BASE / "config"
             for p in cfg.rglob("*") if cfg.exists() else []:
                 rel = p.relative_to(cfg)
-                if not p.is_file() or set(rel.parts) & _SKIP_DIRS or p.stat().st_size > MAX_FILE:
-                    continue
-                if any(s in p.name.lower() for s in _SKIP_CFG) or p.suffix.lower() not in (".json", ".txt", ".md"):
-                    continue
-                z.write(p, "config/" + rel.as_posix())
-                n += 1
+                try:
+                    if not p.is_file() or set(rel.parts) & _SKIP_DIRS or p.stat().st_size > MAX_FILE:
+                        continue
+                    if any(s in p.name.lower() for s in _SKIP_CFG) or \
+                            p.suffix.lower() not in (".json", ".txt", ".md"):
+                        continue
+                    z.write(p, "config/" + rel.as_posix())
+                    n += 1
+                except (OSError, ValueError):
+                    missed += 1
         tmp.replace(out)
         for old in sorted(DEST.glob("Jarvis backup *.zip"))[:-KEEP]:
             try:
                 old.unlink()
             except OSError:
                 pass
-    print(f"[Backup] 💾 {out.name}: {n} files")
+    print(f"[Backup] 💾 {out.name}: {n} files" + (f", {missed} couldn't be read" if missed else ""))
     try:
         import self_aware
         self_aware.record("made the daily backup", f"{out.name}, {n} files")

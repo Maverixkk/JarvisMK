@@ -12,6 +12,7 @@ KINDS = ("download_done", "app_opens", "app_closes", "game_ends", "back_at_pc", 
 RUN = [None]
 SAY = [None]
 GUARD = [None]
+LATE_OK = 10 * 60
 _lock = threading.Lock()
 _state = {"open": None, "game": "", "downloading": set(), "away_since": None, "seen_away": False}
 
@@ -44,6 +45,19 @@ def _describe(t: dict) -> str:
     return f"{when}: " + ", then ".join(left)
 
 
+def _minutes(text) -> float:
+    s = str(text or "").strip()
+    try:
+        return float(s) if float(s) > 0 else 10.0
+    except ValueError:
+        pass
+    try:
+        import timers
+        return timers.seconds(s) / 60 or 10.0
+    except Exception:
+        return 10.0
+
+
 def add(kind: str, then, target: str = "", goal: str = "", keep_hours: float = 24) -> str:
     kind = (kind or "").lower().strip()
     if kind not in KINDS:
@@ -61,8 +75,12 @@ def add(kind: str, then, target: str = "", goal: str = "", keep_hours: float = 2
     t = {"id": uuid.uuid4().hex[:8], "kind": kind, "target": (target or "").strip(), "then": steps, "done": 0,
          "goal": goal or "", "made": time.time(), "until": time.time() + max(0.5, float(keep_hours or 24)) * 3600,
          "status": "waiting"}
+    if kind == "idle":
+        t["target"] = f"{_minutes(target):g}"
     if kind == "time":
         h, m = map(int, target.split(":"))
+        if m > 59:
+            return "NOT SAVED: time needs target like '17:30'."
         at = datetime.datetime.now().replace(hour=h % 24, minute=m, second=0, microsecond=0)
         if at <= datetime.datetime.now():
             at += datetime.timedelta(days=1)
@@ -103,21 +121,23 @@ def cancel(which: str = "") -> str:
     return "Cancelled: " + "; ".join(_describe(t) for t in gone) + "."
 
 
-def _snapshot() -> dict:
-    out = {"open": set(), "game": "", "downloading": set(), "idle": 0.0}
+def _snapshot(prev: dict | None = None) -> dict:
+    prev = prev or {"open": set(), "game": "", "downloading": set(), "idle": 0.0}
+    out = {"open": set(prev["open"]), "game": prev["game"], "downloading": set(prev["downloading"]), "idle": 0.0}
+    old = set(prev["downloading"])
     try:
         import awareness
         s = awareness.snapshot()
-        out["open"] = {_norm(a) for a, _ in awareness.open_apps()}
-        out["game"] = s.get("game") or ""
-        out["downloading"] = {_norm(d.replace(" (downloading)", "")) for d in s.get("downloads", []) if "(downloading)" in d}
+        apps = {_norm(a) for a, _ in awareness.open_apps()}
+        busy = {_norm(d.replace(" (downloading)", "")) for d in s.get("downloads", []) if "(downloading)" in d}
+        out.update(open=apps, game=s.get("game") or "", downloading=busy)
     except Exception:
         pass
     try:
         from actions import steam_games as sg
         out["downloading"] |= {_norm(n) for n in (sg.downloading_now() or {}).values()}
     except Exception:
-        pass
+        out["downloading"] |= old
     try:
         import assistant
         out["idle"] = float(assistant._idle_seconds())
@@ -142,7 +162,7 @@ def _hit(t: dict, prev: dict, now: dict) -> bool:
     if k == "back_at_pc":
         return prev["idle"] >= 300 and now["idle"] < 30
     if k == "idle":
-        return now["idle"] >= float(t.get("target") or 10) * 60
+        return now["idle"] >= _minutes(t.get("target")) * 60
     return False
 
 
@@ -172,6 +192,7 @@ def _run(t: dict):
                 print(f"[Tasks] ✅ done: {cur['then']}")
                 return
             cur["status"] = "running"
+            cur["done"] = i + 1
             step = cur["then"][i]
             _save(ts)
         print(f"[Tasks] ▶ step {i + 1}/{len(t['then'])}: {step!r}")
@@ -180,23 +201,21 @@ def _run(t: dict):
                 RUN[0](step)
         except Exception as e:
             print(f"[Tasks] step failed: {e}")
-        with _lock:
-            ts = _load()
-            cur = next((x for x in ts if x["id"] == t["id"]), None)
-            if cur:
-                cur["done"] = i + 1
-                _save(ts)
 
 
 def check(prev: dict, now: dict):
     with _lock:
         ts = _load()
         changed = False
-        due = []
+        due, missed = [], []
         for t in ts:
             if t.get("status") == "waiting" and time.time() > t.get("until", 0):
                 t["status"] = "expired"
                 changed = True
+            elif t.get("status") == "waiting" and t["kind"] == "time" and time.time() - t.get("at", 0) > LATE_OK:
+                t["status"] = "expired"
+                changed = True
+                missed.append(t)
             elif t.get("status") == "running":
                 due.append(t)
             elif t.get("status") == "waiting" and _hit(t, prev, now):
@@ -205,6 +224,9 @@ def check(prev: dict, now: dict):
                 due.append(t)
         if changed:
             _save([x for x in ts if x.get("status") in ("waiting", "running") or time.time() - x.get("made", 0) < 7 * 86400])
+    for t in missed:
+        if SAY[0]:
+            SAY[0](f"I missed something you set for {t.get('target')}: {', then '.join(t['then'])}. I was off then.")
     for t in due:
         _run(t)
 
@@ -223,7 +245,7 @@ def start():
         while True:
             time.sleep(10)
             try:
-                now = _snapshot()
+                now = _snapshot(prev)
                 check(prev, now)
                 prev = now
             except Exception as e:

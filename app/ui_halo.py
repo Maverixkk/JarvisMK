@@ -7,6 +7,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication
 
+import holiday
 import ui_mk as mk
 from ui_write import WriteBar
 
@@ -185,6 +186,8 @@ class Halo(WriteBar):
     def _c(self, name: str) -> QColor:
         if mk._tint["on"] and name in ("W_LIVE", "W_ACC_HI") and not mk.INCOG[0]:
             return QColor(*mk._TINT_RGB)
+        if name in ("W_LIVE", "W_ACC_HI") and holiday.orb():
+            return QColor(*(holiday.GREEN if name == "W_LIVE" else holiday.RED))
         return super()._c(name)
 
     def _tick(self):

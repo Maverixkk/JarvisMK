@@ -40,7 +40,7 @@ def _wishlist() -> list[dict]:
                 time.sleep(0.3)
             except Exception:
                 continue
-        if out or appids:
+        if out or not appids:
             return out
     except Exception as e:
         print(f"[Sales] GetWishlist failed: {e}")
@@ -69,7 +69,7 @@ def _wishlist() -> list[dict]:
             return out
     except Exception as e:
         pass
-    return []
+    raise RuntimeError("Steam didn't answer")
 
 
 def _seen() -> dict:
@@ -97,7 +97,8 @@ def check_and_alert() -> int:
             return 0
     except Exception:
         return 0
-    sales = on_sale()
+    checked = _wishlist()
+    sales = [g for g in checked if g.get("discount_pct", 0) > 0]
     seen = _seen()
     fresh = []
     for g in sales:
@@ -105,9 +106,8 @@ def check_and_alert() -> int:
         if seen.get(key) != g["discount_pct"]:
             fresh.append(g)
         seen[key] = g["discount_pct"]
-    live = {g["appid"] for g in sales}
-    seen = {k: v for k, v in seen.items() if k in live}
-    _save_seen(seen)
+    over = {g["appid"] for g in checked} - {g["appid"] for g in sales}
+    seen = {k: v for k, v in seen.items() if k not in over}
     if fresh:
         import phone_link
         top = sorted(fresh, key=lambda g: -g["discount_pct"])[:15]
@@ -118,6 +118,7 @@ def check_and_alert() -> int:
         if not phone_link.send_embed(card):
             phone_link.send_to_phone(action="message", text="Wishlist sales:\n" + "\n".join(
                 f"{g['name']} — {g['discount_pct']}% off" for g in top))
+    _save_seen(seen)
     return len(fresh)
 
 

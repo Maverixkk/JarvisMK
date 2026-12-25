@@ -21,25 +21,54 @@ def _kind(platform: str) -> str:
     return ""
 
 
-def _type(text: str, gap: float = 0.04):
-    pyautogui.write(text, interval=gap)
+_BROWSERS = ("chrome", "opera", "msedge", "firefox", "brave", "vivaldi", "arc", "zen")
 
 
-def _start(app: str):
-    pyautogui.press("win")
-    time.sleep(0.4)
-    _type(app)
-    time.sleep(0.5)
-    pyautogui.press("enter")
-    time.sleep(3.5)
+def _type(text: str):
+    from actions import winutil
+    winutil.paste_text(text)
+
+
+def _front() -> tuple[str, str]:
+    import ctypes
+    from actions import pc_files, winutil
+    h, pid = winutil.foreground(), ctypes.c_ulong()
+    ctypes.windll.user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    return pc_files._proc_name(pid.value), winutil.title(h)
+
+
+def _is_front(app: str) -> bool:
+    prog, title = _front()
+    want = re.sub(r"[^a-z0-9]", "", app.lower())
+    if not want or prog in _BROWSERS:
+        return False
+    return any(want in re.sub(r"[^a-z0-9]", "", x.lower()) for x in (prog, title))
+
+
+def _start(app: str) -> bool:
+    if not _is_front(app):
+        pyautogui.press("win")
+        time.sleep(0.4)
+        pyautogui.write(app, interval=0.04)
+        time.sleep(0.5)
+        pyautogui.press("enter")
+        end = time.time() + 10
+        while not _is_front(app):
+            if time.time() > end:
+                return False
+            time.sleep(0.25)
+        time.sleep(3)
+    return _is_front(app)
 
 
 def _in_desktop_app(app: str, who: str, text: str) -> str:
     try:
-        _start(app)
+        opened = _start(app)
     except Exception as e:
         print(f"[Message] couldn't open {app}: {e}")
-        return f"Could not open {app}."
+        opened = False
+    if not opened:
+        return f"NOT SENT: {app} didn't open, so nothing was typed."
     try:
         pyautogui.hotkey("ctrl", "f")
         time.sleep(0.4)
@@ -48,10 +77,14 @@ def _in_desktop_app(app: str, who: str, text: str) -> str:
         time.sleep(1.0)
         pyautogui.press("enter")
         time.sleep(0.8)
-        _type(text, 0.03)
+        if not _is_front(app):
+            return f"NOT SENT: another window came in front of {app}, so I stopped."
+        _type(text)
         time.sleep(0.2)
+        if not _is_front(app):
+            return f"NOT SENT: another window came in front of {app} before I could send it."
         pyautogui.press("enter")
-        return f"Message sent to {who} via {app}."
+        return f"Sent in {app}, to the first chat it found for {who} (I can't see which one that is)."
     except Exception as e:
         return f"{app} error: {e}"
 
@@ -60,8 +93,13 @@ def _in_instagram(who: str, text: str) -> str:
     try:
         import browsers
         browsers.open_url("https://www.instagram.com/direct/new/")
-        time.sleep(3.5)
-        _type(who, 0.05)
+        end = time.time() + 12
+        while not (_front()[0] in _BROWSERS and "instagram" in _front()[1].lower()):
+            if time.time() > end:
+                return "NOT SENT: Instagram didn't open, so nothing was typed."
+            time.sleep(0.25)
+        time.sleep(2)
+        _type(who)
         time.sleep(1.5)
         pyautogui.press("down")
         time.sleep(0.3)
@@ -70,10 +108,12 @@ def _in_instagram(who: str, text: str) -> str:
         pyautogui.press("tab", presses=3, interval=0.1)
         pyautogui.press("enter")
         time.sleep(1.5)
+        if _front()[0] not in _BROWSERS:
+            return "NOT SENT: another window came in front of Instagram, so I stopped."
         _type(text)
         time.sleep(0.2)
         pyautogui.press("enter")
-        return f"Message sent to {who} via Instagram."
+        return f"Sent on Instagram, to the first person it found for {who} (I can't see who that is)."
     except Exception as e:
         return f"Instagram error: {e}"
 
@@ -88,7 +128,7 @@ def send_message(parameters: dict, response=None, player=None, session_memory=No
     if not text:
         return "What should the message say, sir?"
     kind = _kind(platform)
-    print(f"[Message] {kind or platform} -> {who}: {text[:40]}")
+    print(f"[Message] {kind or platform} -> {who} ({len(text)} letters)")
     if player:
         player.write_log(f"[msg] Sending to {who} via {kind or platform}...")
     if kind == "instagram":

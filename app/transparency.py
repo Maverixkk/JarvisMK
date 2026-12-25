@@ -27,18 +27,22 @@ def _short(v, n=90) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+_HOW = {"quick": ("as an instant command", "an instant command (no AI)"), "claude": ("through the AI", "the AI"),
+        "local_ai": ("with the AI on this PC", "the AI on this PC"), "no_ai": ("without AI", "me, without AI")}
+
+
 def what_happened(short: bool = False) -> str:
     if not LAST:
         return "I haven't done anything since I started."
     if short:
         names = [t["tool"] for t in LAST["tools"] if t.get("tool")]
-        how = "as an instant command" if LAST["route"] == "quick" else "through the AI"
-        did = (f"and used {', '.join(dict.fromkeys(names))}" if names else "and just answered")
+        how = _HOW.get(LAST["route"], _HOW["claude"])[0]
+        did = (f"and used {', '.join(dict.fromkeys(n.replace('_', ' ') for n in names))}" if names else "and just answered")
         failed = sum(1 for t in LAST["tools"] if t.get("failed"))
         return (f"I heard \"{_short(LAST['heard'], 100)}\", handled it {how}, {did}."
                 + (f" {failed} of those failed." if failed else "") + " The details are on screen.")
     ago = int(time.time() - LAST["at"])
-    how = {"quick": "an instant command (no AI)", "claude": "the AI"}.get(LAST["route"], LAST["route"])
+    how = _HOW.get(LAST["route"], _HOW["claude"])[1]
     src = {"voice": "heard", "typed": "read (typed)", "phone": "got from your phone"}.get(LAST["source"], "heard")
     lines = [f"I {src}: \"{_short(LAST['heard'], 140)}\" ({ago}s ago), handled by {how}."]
     acts = [t for t in LAST["tools"] if t.get("tool")]
@@ -97,10 +101,18 @@ def catalogue(topic: str = "") -> str:
         f"- {_first_sentence(d.get('description', ''))}" for d in hits[:12])
 
 
+_procs: dict = {}
+
+
 def _usage(sample_s: float = 0.0) -> tuple[float, float]:
     import psutil
     me = psutil.Process()
-    procs = [me] + me.children(recursive=True)
+    now = {(p.pid, p.create_time()): p for p in [me] + me.children(recursive=True) if p.is_running()}
+    for k in [k for k in _procs if k not in now]:
+        _procs.pop(k, None)
+    for k, p in now.items():
+        _procs.setdefault(k, p)
+    procs = list(_procs.values())
     if sample_s:
         for p in procs:
             try:

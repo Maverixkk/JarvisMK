@@ -22,8 +22,9 @@ _PRETTY = {"opera": "Opera GX", "chrome": "Chrome", "msedge": "Edge", "firefox":
 
 
 def _proc_name(pid: int) -> str:
-    if pid in _names:
-        return _names[pid]
+    got = _names.get(pid)
+    if got and time.time() - got[1] < 120:
+        return got[0]
     try:
         import psutil
         n = psutil.Process(pid).name().lower().removesuffix(".exe")
@@ -31,7 +32,7 @@ def _proc_name(pid: int) -> str:
         n = ""
     if len(_names) > 500:
         _names.clear()
-    _names[pid] = n
+    _names[pid] = (n, time.time())
     return n
 
 

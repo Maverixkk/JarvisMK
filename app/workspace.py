@@ -22,12 +22,38 @@ def _current_apps() -> list[str]:
         return []
 
 
+def _saved() -> dict:
+    try:
+        d = json.loads(FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _keep_last():
+    d = _saved()
+    b = d.get("before") or {}
+    if not d.get("apps") or (b.get("reason") == "steel door" and time.time() - b.get("at", 0) < 12 * 3600):
+        return
+    d["before"] = {k: d.get(k) for k in ("at", "reason", "apps")}
+    try:
+        FILE.write_text(json.dumps(d), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def snapshot_now(reason: str = "") -> int:
     apps = _current_apps()
     if not apps:
         return 0
+    d = {"at": time.time(), "reason": reason, "apps": apps}
+    before = _saved().get("before")
+    if reason == "steel door":
+        before = dict(d)
+    if before:
+        d["before"] = before
     try:
-        FILE.write_text(json.dumps({"at": time.time(), "reason": reason, "apps": apps}), encoding="utf-8")
+        FILE.write_text(json.dumps(d), encoding="utf-8")
     except Exception:
         pass
     return len(apps)
@@ -47,16 +73,16 @@ def start():
     if _started:
         return
     _started = True
+    _keep_last()
     threading.Thread(target=_loop, daemon=True, name="workspace").start()
     print("[Workspace] remembering what you have open")
 
 
 def restore_setup(**_) -> str:
-    try:
-        data = json.loads(FILE.read_text(encoding="utf-8"))
-    except Exception:
+    data = _saved()
+    if not data:
         return "I don't have a saved setup to bring back, sir."
-    apps = data.get("apps") or []
+    apps = (data.get("before") or {}).get("apps") or data.get("apps") or []
     if not apps:
         return "I didn't have anything saved to reopen, sir."
     from actions import direct_control as dc

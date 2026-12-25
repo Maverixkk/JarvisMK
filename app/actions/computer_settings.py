@@ -14,7 +14,7 @@ _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 SHORTCUTS = {
     "volume_up": ["volumeup"] * 5, "volume_down": ["volumedown"] * 5,
-    "mute": ["volumemute"], "unmute": ["volumemute"], "toggle_mute": ["volumemute"],
+    "toggle_mute": ["volumemute"],
     "pause_video": ["space"], "play_pause": ["space"],
     "close_app": [("alt", "f4")], "close_window": [("ctrl", "w")], "close_tab": [("ctrl", "w")],
     "full_screen": ["f11"], "fullscreen": ["f11"],
@@ -32,7 +32,7 @@ SHORTCUTS = {
     "copy": [("ctrl", "c")], "paste": [("ctrl", "v")], "cut": [("ctrl", "x")],
     "undo": [("ctrl", "z")], "redo": [("ctrl", "y")], "select_all": [("ctrl", "a")], "save": [("ctrl", "s")],
     "enter": ["enter"], "escape": ["escape"],
-    "screenshot": [("win", "shift", "s")], "lock_screen": [("win", "l")],
+    "screenshot": [("win", "shift", "s")],
     "open_settings": [("win", "i")], "file_explorer": [("win", "e")], "open_run": [("win", "r")],
 }
 NEED_OK = {"restart", "shutdown"}
@@ -46,29 +46,9 @@ def _keys(seq):
             pyautogui.press(k)
 
 
-def _ps(script: str, timeout: int = 10):
-    subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, timeout=timeout,
-                   creationflags=_HIDDEN)
-
-
-def set_volume(percent: int):
-    percent = max(0, min(100, int(percent)))
-    try:
-        from comtypes import CLSCTX_ALL
-        from ctypes import POINTER, cast
-        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-        speakers = AudioUtilities.GetSpeakers()
-        ctl = cast(speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None), POINTER(IAudioEndpointVolume))
-        ctl.SetMasterVolumeLevelScalar(percent / 100.0, None)
-    except Exception as e:
-        print(f"[PC] couldn't set the volume directly ({e})")
-        raise
-
-
-def _brightness(step: int):
-    _ps("$b=(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightness).CurrentBrightness;"
-        f"$n=[math]::Max(0,[math]::Min(100,$b+({step})));"
-        "(Get-WmiObject -Namespace root/wmi -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,$n)", 5)
+def _direct(tool: str, **args) -> str:
+    from actions import direct_control
+    return getattr(direct_control, tool)(**args)
 
 
 def _screen_off():
@@ -85,10 +65,9 @@ def _dark_mode():
             winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, 0 if light else 1)
 
 
-def _wifi():
-    _ps("$w=Get-NetAdapter | Where-Object { $_.PhysicalMediaType -eq 'Native 802.11' } | Select-Object -First 1;"
-        "if ($w) { if ($w.Status -eq 'Up') { Disable-NetAdapter -Name $w.Name -Confirm:$false } "
-        "else { Enable-NetAdapter -Name $w.Name -Confirm:$false } }")
+def _wifi() -> str:
+    on = _direct("wifi", action="status").startswith("Wi-Fi: connected")
+    return _direct("wifi", action="off" if on else "on")
 
 
 def _power(kind: str):
@@ -97,7 +76,10 @@ def _power(kind: str):
 
 
 SPECIAL = {
-    "brightness_up": lambda: _brightness(10), "brightness_down": lambda: _brightness(-10),
+    "mute": lambda: _direct("volume", action="mute"), "unmute": lambda: _direct("volume", action="unmute"),
+    "brightness_up": lambda: _direct("brightness", change=10),
+    "brightness_down": lambda: _direct("brightness", change=-10),
+    "lock_screen": lambda: _direct("power", action="lock"),
     "sleep_display": _screen_off, "screen_off": _screen_off,
     "dark_mode": _dark_mode, "toggle_wifi": _wifi,
     "restart": lambda: _power("restart"), "shutdown": lambda: _power("shutdown"),
@@ -146,7 +128,7 @@ def computer_settings(parameters: dict = None, response=None, player=None, sessi
     action = asked.lower().strip().replace(" ", "_").replace("-", "_")
     if not action:
         return "I couldn't tell what to do."
-    print(f"[PC] {action} ({value})")
+    print(f"[PC] {action}" + (f" ({value})" if isinstance(value, (int, float)) else ""))
     if player:
         player.write_log(f"[PC] {action}")
 
@@ -154,9 +136,9 @@ def computer_settings(parameters: dict = None, response=None, player=None, sessi
         return f"This will {action} the computer. Please confirm by calling again with confirmed=yes."
     try:
         if action == "volume_set":
-            level = int(value if value is not None else 50)
-            set_volume(level)
-            return f"Volume set to {max(0, min(100, level))}%."
+            if value is None:
+                return "What volume, 0 to 100?"
+            return _direct("volume", action="set", level=int(value))
         if action in ("type_text", "write_on_screen", "type", "write"):
             text = str(value or p.get("text") or "").strip()
             if not text:
@@ -182,7 +164,9 @@ def computer_settings(parameters: dict = None, response=None, player=None, sessi
         if action in SHORTCUTS:
             _keys(SHORTCUTS[action])
         elif action in SPECIAL:
-            SPECIAL[action]()
+            said = SPECIAL[action]()
+            if isinstance(said, str):
+                return said
         else:
             return f"I don't know the PC action '{asked}'."
         return f"Done ({action})."

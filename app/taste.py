@@ -15,6 +15,7 @@ import brain
 BASE_DIR = Path(__file__).resolve().parent
 STORE = BASE_DIR / "config" / "taste.json"
 _lock = threading.Lock()
+_update_lock = threading.Lock()
 _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                      "Chrome/126.0 Safari/537.36", "Accept-Language": "en-US,en;q=0.9"}
 EPOCH_1601 = datetime.datetime(1601, 1, 1)
@@ -226,6 +227,8 @@ def _oembed(video_id: str) -> dict | None:
         if r.status_code == 200:
             j = r.json()
             return {"title": j.get("title"), "channel": j.get("author_name"), "channel_url": j.get("author_url")}
+        if r.status_code in (400, 401, 403, 404):
+            return {}
     except Exception:
         pass
     return None
@@ -430,6 +433,28 @@ def forget_urls(urls: list, everything: bool = False) -> int:
 
 
 def update(max_lookups: int = 60) -> dict:
+    with _update_lock:
+        return _update(max_lookups)
+
+
+def _look_up(todo_short: list, videos: dict, max_lookups: int) -> tuple[dict, dict]:
+    shorts, who = {}, {}
+    for k in todo_short:
+        r = is_short(k)
+        if k not in _short_cache:
+            return shorts, who
+        shorts[k] = r
+    todo = sorted((k for k, v in videos.items() if "channel" not in v and not shorts.get(k)),
+                  key=lambda k: -videos[k]["last"])
+    for vid in todo[:max_lookups]:
+        info = _oembed(vid)
+        if info is None:
+            break
+        who[vid] = info
+    return shorts, who
+
+
+def _update(max_lookups: int) -> dict:
     with _lock:
         data = load()
         now = time.time()
@@ -482,19 +507,25 @@ def update(max_lookups: int = 60) -> dict:
         searches = data.setdefault("searches", {})
         for k in [k for k, v in searches.items() if v["last"] < cutoff]:
             searches.pop(k)
-        for k in [k for k, v in videos.items() if "short" not in v][:80]:
-            videos[k]["short"] = is_short(k)
-        for k in [k for k, v in videos.items() if v.get("short")]:
-            videos.pop(k)
         cut = now - LOOKBACK_DAYS * 86400
         data["shorts_seen"] = {k: t for k, t in data.get("shorts_seen", {}).items() if t > cut}
-        todo = sorted((k for k, v in videos.items() if "channel" not in v), key=lambda k: -videos[k]["last"])
-        for vid in todo[:max_lookups]:
-            info = _oembed(vid)
-            videos[vid]["channel"] = (info or {}).get("channel") or ""
-            videos[vid]["channel_url"] = (info or {}).get("channel_url") or ""
-            if info and info.get("title"):
-                videos[vid]["title"] = info["title"]
+        save(data)
+    shorts, who = _look_up([k for k, v in videos.items() if "short" not in v][:80], videos, max_lookups)
+    music = _spotify_taste()
+    with _lock:
+        data = load()
+        videos = data.setdefault("videos", {})
+        for k, short in shorts.items():
+            if k in videos:
+                videos[k]["short"] = short
+        for k in [k for k, v in videos.items() if v.get("short")]:
+            videos.pop(k)
+        for vid, info in who.items():
+            if vid in videos:
+                videos[vid]["channel"] = info.get("channel") or ""
+                videos[vid]["channel_url"] = info.get("channel_url") or ""
+                if info.get("title"):
+                    videos[vid]["title"] = info["title"]
         chans = data.setdefault("channels", {})
         score, count, last = defaultdict(float), Counter(), {}
         for vid, v in videos.items():
@@ -514,12 +545,19 @@ def update(max_lookups: int = 60) -> dict:
                 continue
             chans[c].update({"score": round(score[c], 2), "raw": round(score[c], 2), "videos": count[c], "last": last[c]})
         _apply_liked(data)
-        for c in sorted(chans, key=lambda c: -chans[c]["score"])[:15]:
-            if not chans[c].get("id") and chans[c].get("url"):
-                chans[c]["id"] = _channel_id(chans[c]["url"]) or ""
-        data["music"] = _spotify_taste() or data.get("music") or {}
+        data["music"] = music or data.get("music") or {}
         data["updated"] = datetime.datetime.now().isoformat(timespec="minutes")
         save(data)
+        need = [(c, chans[c]["url"]) for c in sorted(chans, key=lambda c: -chans[c]["score"])[:15]
+                if not chans[c].get("id") and chans[c].get("url")]
+    ids = {c: _channel_id(url) for c, url in need}
+    if any(ids.values()):
+        with _lock:
+            data = load()
+            for c, cid in ids.items():
+                if cid and c in data.get("channels", {}):
+                    data["channels"][c]["id"] = cid
+            save(data)
     try:
         prof = analyze_interests(data)
         if prof:
@@ -824,6 +862,23 @@ def top_channels(data=None, n=8) -> list[str]:
     return sorted(ch, key=lambda c: -ch[c].get("score", 0))[:n]
 
 
+def _kept_lines(text: str, titles: set) -> tuple[list, list]:
+    noted, own, sec = [], [], ""
+    for r in text.split("\n"):
+        if r.startswith("## "):
+            sec = r.strip()
+            if sec not in ("## Recently watched", "## Mentions"):
+                own.append(r)
+        elif sec == "## Mentions":
+            noted += [r] if r.strip() else []
+        elif sec in ("", "## Recently watched"):
+            if re.match(r"- \d{4}-\d\d-\d\d ", r) and r[2:].strip() not in titles:
+                noted.append(r)
+        else:
+            own.append(r)
+    return noted, own
+
+
 def write_vault(data: dict):
     v = brain.vault()
     if not v:
@@ -853,9 +908,15 @@ def write_vault(data: dict):
                 f"- Last watched: {datetime.datetime.fromtimestamp(info['last']):%Y-%m-%d}", "", "## Recently watched"]
         body += [f"- {x['title']}" for x in recent]
         with brain._lock:
-            existing = next(v.rglob(f"{title}.md"), None)
+            existing = brain._find_note(v, title)
             path = existing if existing and "YouTube" in existing.parts else chdir / f"{title}.md"
-            path.write_text("\n".join(body) + "\n", encoding="utf-8")
+            had = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+            noted, own = _kept_lines(had, {x.get("title") for x in videos.values()})
+            if own:
+                body += [""] + own
+            if noted:
+                body += ["", "## Mentions"] + noted
+            brain._safe_write(path, "\n".join(body).rstrip("\n") + "\n")
     forgot = set(data.get("forgot_titles") or [])
     if forgot:
         with brain._lock:

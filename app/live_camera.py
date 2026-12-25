@@ -90,7 +90,7 @@ def _open():
 
 def _esc_down() -> bool:
     try:
-        return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000)
+        return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8001)
     except Exception:
         return False
 
@@ -99,6 +99,7 @@ def _run(cam):
     import cv2
     gap = 1.0 / FPS
     fails = 0
+    _esc_down()
     while _state["on"] and _cam[0] is cam:
         t0 = time.time()
         if _esc_down():
@@ -203,10 +204,10 @@ def expired() -> bool:
     return _state["on"] and time.time() - _state["last"] > IDLE_OFF
 
 
-def accept(text: str) -> str | None:
+def accept(text: str, answering: bool = False) -> str | None:
     import cowork
     t = " ".join((text or "").split()).strip()
-    if not t or cowork.FILLER.fullmatch(t):
+    if not t or cowork.filler(t, answering):
         return None
     touch()
     return t

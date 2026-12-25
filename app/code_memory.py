@@ -242,7 +242,7 @@ def recent_log(folder: str, n: int = 6) -> list[str]:
     p = project_note(folder, create=False)
     if not v or not p:
         return []
-    files = sorted((v / "Coding" / "Sessions").glob(f"* {p.stem}.md"))[-2:]
+    files = sorted((v / "Coding" / "Sessions").glob(f"????-??-?? {p.stem}.md"))[-2:]
     out = []
     for f in files:
         out += [l for l in _read(f).splitlines() if l.startswith("- ")]

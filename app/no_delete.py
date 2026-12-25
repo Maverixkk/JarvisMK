@@ -166,6 +166,8 @@ def _in_tmp(p):
 
 def _to_bin(p):
     p = _os.fspath(p)
+    if not _os.path.lexists(p):
+        raise FileNotFoundError(2, "No such file or directory", p)
     if _os.environ.get("JARVIS_NO_RECYCLE") == "1":       # (Capabilities: "Delete to the Recycle Bin" is off)
         raise PermissionError("Deleting is switched off in Jarvis's Settings, Capabilities: " + p)
     try:
@@ -187,19 +189,41 @@ def _to_bin(p):
 
 
 def _remove(p, *a, **k):
-    return _o_remove(p, *a, **k) if _in_tmp(p) else _to_bin(p)
+    if _in_tmp(p):
+        return _o_remove(p, *a, **k)
+    if _os.path.isdir(p) and not _os.path.islink(p):
+        raise PermissionError(13, "That is a folder, not a file", _os.fspath(p))
+    return _to_bin(p)
 
 
 def _rmdir(p, *a, **k):
-    return _o_rmdir(p, *a, **k) if _in_tmp(p) else _to_bin(p)
+    if _in_tmp(p):
+        return _o_rmdir(p, *a, **k)
+    if _os.path.lexists(p) and not _os.path.isdir(p):
+        raise NotADirectoryError(20, "Not a folder", _os.fspath(p))
+    if _os.path.isdir(p) and _os.listdir(p):             # (only ever for empty folders, like the real one)
+        raise OSError(41, "The folder is not empty", _os.fspath(p))
+    return _to_bin(p)
 
 
 def _removedirs(p):
-    return _o_removedirs(p) if _in_tmp(p) else _to_bin(p)
+    return _o_removedirs(p) if _in_tmp(p) else _rmdir(p)
 
 
-def _rmtree(p, *a, **k):
-    return _o_rmtree(p, *a, **k) if _in_tmp(p) else _to_bin(p)
+def _rmtree(p, ignore_errors=False, onerror=None, **k):
+    if _in_tmp(p):
+        return _o_rmtree(p, ignore_errors, onerror, **k)
+    try:
+        return _to_bin(p)
+    except Exception as e:
+        if ignore_errors:
+            return
+        if k.get("onexc"):
+            return k["onexc"](_rmtree, p, e)
+        if onerror:
+            import sys as _sys
+            return onerror(_rmtree, p, _sys.exc_info())
+        raise
 
 
 if _DEL:
@@ -211,12 +235,12 @@ def _punlink(self, missing_ok=False):
     if not _in_tmp(self):
         if missing_ok and not _os.path.lexists(self):
             return
-        return _to_bin(self)
+        return _remove(self)
     return _o_pu(self, missing_ok=missing_ok)
 
 
 def _prmdir(self):
-    return _o_pr(self) if _in_tmp(self) else _to_bin(self)
+    return _o_pr(self) if _in_tmp(self) else _rmdir(self)
 
 
 if _DEL:
@@ -323,9 +347,7 @@ def check_files(paths) -> str:
 
 
 def check_project(folder, command: str = "") -> str:
-    if _allowed():
-        return ""
-    hit = deletes_in(command or "")
+    hit = "" if _allowed() else deletes_in(command or "")
     if hit:
         return f"the command: {hit}"
     try:

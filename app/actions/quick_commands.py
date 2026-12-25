@@ -1451,7 +1451,7 @@ def _try_quick(text: str):
     _am = _att.on_phrase(text or "")
     if _am and not _att.current():
         name = _att.MODES.get(_am, {}).get("name", _am).lower()
-        r = f"I'm a butler, sir, not a {name}. That one's in Settings, under Experimental."
+        r = f"I'm a butler, sir, not a {name}. That one's in Settings, under Talking."
         return (r, r)
     import terms as _terms
     if _terms.ASK_RE.fullmatch(text or ""):
@@ -1866,16 +1866,15 @@ def _try_quick(text: str):
         import json
         from pathlib import Path
         p = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
+        LAST = None
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
-            data = {}
-        data["auto_lock_min"] = 0 if off else 30
-        try:
+            data["auto_lock_min"] = 0 if off else 30
             p.write_text(json.dumps(data, indent=4), encoding="utf-8")
-        except Exception:
-            pass
-        LAST = None
+        except Exception as e:
+            print(f"[Auto-lock] couldn't save: {e}")
+            r = "I couldn't save that setting, sir, so nothing changed."
+            return (r, r)
         r = "I'll stop locking the PC when you're idle, sir." if off else \
             "I'll lock the PC if you're idle for thirty minutes, sir."
         return (r, r)
@@ -1967,7 +1966,7 @@ def _try_quick(text: str):
         if re.fullmatch(r"(?:web |internet )?browser|internet", app):
             app = _default_browser()
         closed = dc.close_app(app_name=app, tabs=False)
-        if dc.is_check(closed):
+        if dc.is_check(closed) or dc.STILL_OPEN in closed:
             return (closed, closed)
         if not any(f in closed.lower() for f in ("couldn't", "isn't running", "not running", "no ", "didn't")):
             LAST = ("open_app", {"app_name": app})

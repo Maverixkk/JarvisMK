@@ -83,7 +83,7 @@ def _why(now: float) -> str | None:
     age = since_start()
     if age < NEAR_BOOT:
         m = max(1, int(age // 60))
-        return f"The PC turned on {m} minute{'s' if m != 1 else ''} ago."
+        return f"The PC (or Jarvis) started {m} minute{'s' if m != 1 else ''} ago."
     recent = [t for t in _load() if now - t < WINDOW]
     if len(recent) >= MAX_IN_WINDOW:
         return f"Jarvis has already shut down or restarted it {len(recent)} times in the last 6 hours."

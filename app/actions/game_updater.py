@@ -19,8 +19,25 @@ except ImportError:
 
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 TASK_NAME = "JARVIS_GameUpdater"
-UP_TO_DATE, DOWNLOADING = 4, 1026
-NEEDS_UPDATE = (6, 516)
+_INSTALLED, _RUNNING, _PAUSED, _STARTED = 4, 256, 512, 1024
+_UNFINISHED = 2 | 32 | 128 | _RUNNING | _PAUSED | _STARTED
+
+
+def _done(state: int) -> bool:
+    return bool(state & _INSTALLED) and not state & _UNFINISHED
+
+
+def _in_progress(state: int) -> bool:
+    return bool(state & (_RUNNING | _PAUSED | _STARTED))
+
+
+def _downloading(state: int) -> bool:
+    return _in_progress(state) and not state & _PAUSED
+
+
+NOT_ON_STEAM = {"fortnite": "it comes from the Epic Games Launcher", "minecraft": "it comes from minecraft.net or the Microsoft Store",
+                "minecraft launcher": "it comes from minecraft.net or the Microsoft Store",
+                "minecraft java edition": "it comes from minecraft.net or the Microsoft Store"}
 
 STORE_IDS = {
     "PUBG: Battlegrounds": ("578080", "pubg", "battlegrounds", "pubg battlegrounds", "pubg: battlegrounds"),
@@ -31,9 +48,7 @@ STORE_IDS = {
     "Valheim": ("892970", "valheim"),
     "Cyberpunk 2077": ("1091500", "cyberpunk", "cyberpunk 2077"),
     "ELDEN RING": ("1245620", "elden ring"),
-    "Minecraft Launcher": ("1672970", "minecraft"),
     "Apex Legends": ("1172470", "apex", "apex legends"),
-    "Fortnite": ("1517990", "fortnite"),
     "Goose Goose Duck": ("1568590", "goose goose duck"),
     "Among Us": ("945360", "among us"),
     "Fall Guys": ("1097150", "fall guys"),
@@ -159,7 +174,7 @@ def _recent_updates(platform: str = "both", days: int = 7) -> str:
             games = steam_games(steam)
             fresh = sorted(((g["updated"], g["name"]) for g in games if g["updated"] and now - g["updated"] < window),
                            reverse=True)
-            waiting = [g["name"] for g in games if g["state"] & 2 or g["state"] & 1024]
+            waiting = [g["name"] for g in games if g["state"] & 2 or _in_progress(g["state"])]
             said.append("Steam updated: " + "; ".join(f"{n} ({_ago(t, now)})" for t, n in fresh[:10]) if fresh
                         else f"Steam: nothing updated in the last {days} days")
             if waiting:
@@ -174,8 +189,9 @@ def _recent_updates(platform: str = "both", days: int = 7) -> str:
 def _steam_window():
     try:
         import pygetwindow as gw
-        return next((w for w in gw.getAllWindows() if "steam" in w.title.lower() and w.width > 200 and w.visible),
-                    None)
+        from actions import winutil
+        mine = {h for h, _t in winutil.windows_of(["steam", "steamwebhelper"])}
+        return next((w for w in gw.getAllWindows() if w._hWnd in mine and w.width > 200), None)
     except Exception:
         return None
 
@@ -187,6 +203,9 @@ def _pick_first_profile():
     try:
         import numpy as np
         import pyautogui
+        from actions import winutil
+        if winutil.foreground() != w._hWnd:
+            return
         pic = np.asarray(pyautogui.screenshot(region=(w.left, w.top, w.width, w.height)))[:, :, :3].astype(int)
         h, wd = pic.shape[:2]
         small = w.width < 900 and w.height < 700
@@ -245,9 +264,9 @@ def update_steam(steam: Path, game: str | None = None) -> str:
             return f"Game '{game}' not found. Installed: {_names([g['name'] for g in steam_games(steam)], 5)}..."
     started, busy, fine, failed = [], [], [], []
     for g in games:
-        if g["state"] == UP_TO_DATE:
+        if _done(g["state"]):
             fine.append(g["name"])
-        elif g["state"] == DOWNLOADING:
+        elif _downloading(g["state"]):
             busy.append(g["name"])
         else:
             try:
@@ -270,14 +289,12 @@ def update_steam(steam: Path, game: str | None = None) -> str:
 
 def find_store_id(game: str, steam: Path | None = None):
     low = game.lower().strip()
+    tight = re.sub(r"[^a-z0-9]", "", low)
     for g in steam_games(steam) if steam else []:
         if low in g["name"].lower():
             return str(g["id"]), g["name"]
     for proper, (gid, *aliases) in STORE_IDS.items():
-        if low in aliases:
-            return gid, proper
-    for proper, (gid, *aliases) in STORE_IDS.items():
-        if any(low in a or a in low for a in aliases):
+        if tight and tight in [re.sub(r"[^a-z0-9]", "", a) for a in aliases]:
             return gid, proper
     try:
         import requests
@@ -312,10 +329,14 @@ def _press_install(game: str) -> str:
     letter = drive[0]
     try:
         from pywinauto import Application, findwindows
+        from actions import winutil
         box = None
         for _ in range(40):
             time.sleep(0.5)
+            mine = {h for h, _t in winutil.windows_of(["steam", "steamwebhelper"])}
             for hwnd in findwindows.find_windows(title_re=r"(?i)(install|steam)", visible_only=True):
+                if hwnd not in mine:
+                    continue
                 try:
                     win = Application(backend="uia").connect(handle=hwnd).window(handle=hwnd)
                     r = win.rectangle()
@@ -343,7 +364,7 @@ def _press_install(game: str) -> str:
                 break
         pressed = False
         for b in box.descendants(control_type="Button"):
-            if any(w in b.window_text().lower() for w in ("install", "next", "ok")):
+            if re.search(r"\b(install|next|ok)\b", b.window_text().lower()):
                 b.click_input()
                 pressed = True
                 break
@@ -364,14 +385,16 @@ def install_steam(steam: Path, game: str | None = None, store_id: str | None = N
     mine = next((g for g in have if (store_id and g["id"] == str(store_id)) or
                  (not store_id and game and game.lower() in g["name"].lower())), None)
     if mine:
-        if mine["state"] == UP_TO_DATE:
+        if _done(mine["state"]):
             return f"'{mine['name']}' is already installed and up to date."
-        if mine["state"] == DOWNLOADING:
+        if _downloading(mine["state"]):
             return f"'{mine['name']}' is currently downloading or updating."
-        if mine["state"] in NEEDS_UPDATE:
+        if mine["state"] & _UNFINISHED:
             _steam_link(steam, f"steam://update/{mine['id']}")
             return f"'{mine['name']}' has a pending update. Update started."
         return f"'{mine['name']}' is already installed."
+    if not store_id and game.lower().strip() in NOT_ON_STEAM:
+        return f"{game} isn't on Steam: {NOT_ON_STEAM[game.lower().strip()]}."
     if not store_id:
         store_id, proper = find_store_id(game, steam)
         if not store_id:
@@ -388,30 +411,46 @@ def install_steam(steam: Path, game: str | None = None, store_id: str | None = N
 
 def steam_downloads(steam: Path) -> str:
     games = steam_games(steam)
-    now = [g["name"] for g in games if g["state"] == DOWNLOADING]
-    later = [g["name"] for g in games if g["state"] in NEEDS_UPDATE]
+    now = [g["name"] for g in games if _downloading(g["state"])]
+    held = [g["name"] for g in games if g["state"] & _PAUSED]
+    later = [g["name"] for g in games if not _done(g["state"]) and not _in_progress(g["state"])]
     said = []
     if now:
         said.append(f"Downloading: {', '.join(now)}.")
+    if held:
+        said.append(f"Paused: {', '.join(held)}.")
     if later:
         said.append(f"Pending updates: {_names(later, 5)}.")
     return " ".join(said) or "No active downloads or pending updates."
 
 
 def _shut_down_when_done(steam: Path, speak=None, every: int = 30, give_up_hours: int = 12):
+    seen = {}
     for _ in range(24):
         time.sleep(5)
-        busy = [g["name"] for g in steam_games(steam) if g["state"] == DOWNLOADING]
+        busy = {g["id"]: g["name"] for g in steam_games(steam) if _in_progress(g["state"])}
         if busy:
+            seen.update(busy)
             if speak:
-                speak(f"Download started for {', '.join(busy)}. I'll shut down when done.")
+                speak(f"Download started for {', '.join(busy.values())}. I'll shut down when done.")
             break
     else:
+        if speak:
+            speak("No download started, so I won't shut the PC down.")
         return
-    end = time.time() + give_up_hours * 3600
+    end, quiet = time.time() + give_up_hours * 3600, 0
     while time.time() < end:
         time.sleep(every)
-        if not any(g["state"] == DOWNLOADING for g in steam_games(steam)):
+        games = {g["id"]: g for g in steam_games(steam)}
+        busy = {i: g["name"] for i, g in games.items() if _in_progress(g["state"])}
+        seen.update(busy)
+        quiet = 0 if busy else quiet + 1
+        if quiet >= 3:
+            stopped = [n for i, n in seen.items() if i not in games or not _done(games[i]["state"])]
+            if stopped:
+                if speak:
+                    speak(f"{_names(stopped)} didn't finish downloading, so I'm leaving the PC on.")
+                return
             if speak:
                 speak("Download complete. Shutting down now.")
             time.sleep(5)
@@ -431,21 +470,16 @@ def update_epic(folder: Path, game: str | None = None) -> str:
     if not exe.exists():
         return "The Epic Games Launcher isn't installed."
     games = epic_games()
-    link = lambda g: f"com.epicgames.launcher://apps/{g['id']}?action=launch&silent=true"
     try:
         if game:
             hit = next((g for g in games if game.lower() in g["name"].lower()), None)
             if not hit:
                 return f"'{game}' not found in Epic."
-            subprocess.Popen([str(exe), link(hit)])
-            return f"Opened Epic for '{hit['name']}'."
-        if not _running("EpicGamesLauncher.exe"):
             subprocess.Popen([str(exe)])
-            return f"Opened the Epic Games Launcher; it checks your {len(games)} game(s) for updates."
-        for g in games[:10]:
-            subprocess.Popen([str(exe), link(g)])
-            time.sleep(0.5)
-        return f"Asked Epic to check {len(games)} game(s) for updates."
+            return (f"Opened the Epic Games Launcher. If '{hit['name']}' has an update, it's in the Library there; "
+                    f"I can't start it from here.")
+        subprocess.Popen([str(exe)])
+        return f"Opened the Epic Games Launcher; it checks your {len(games)} game(s) for updates itself."
     except Exception as e:
         return f"Epic didn't respond: {e}"
 
@@ -457,12 +491,9 @@ def _schtasks(*args) -> subprocess.CompletedProcess:
 def schedule_daily(hour: int = 3, minute: int = 0) -> str:
     _schtasks("/Delete", "/TN", TASK_NAME, "/F")
     run = f'"{sys.executable}" "{Path(__file__).resolve()}" --scheduled'
-    last = None
-    for extra in (["/RL", "HIGHEST", "/RU", "SYSTEM"], []):
-        last = _schtasks("/Create", "/TN", TASK_NAME, "/TR", run, "/SC", "DAILY", "/ST", f"{hour:02d}:{minute:02d}",
-                         "/F", *extra)
-        if last.returncode == 0:
-            return f"Games will update every day at {hour:02d}:{minute:02d}."
+    last = _schtasks("/Create", "/TN", TASK_NAME, "/TR", run, "/SC", "DAILY", "/ST", f"{hour:02d}:{minute:02d}", "/F")
+    if last.returncode == 0:
+        return f"Games will update every day at {hour:02d}:{minute:02d}."
     return f"Scheduling failed: {(last.stderr or '').strip()}"
 
 
@@ -524,13 +555,19 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
         return f"I don't know the games action '{action}'."
 
     said = []
+    if game and platform == "both":
+        steam = steam_folder()
+        on_steam = bool(steam) and any(game.lower() in g["name"].lower() for g in steam_games(steam))
+        if not on_steam and (any(game.lower() in g["name"].lower() for g in epic_games()) or
+                             (game.lower() == "fortnite" and epic_folder())):
+            platform = "epic"
     if platform in ("steam", "both"):
         steam = steam_folder()
         if not steam:
             said.append("Steam: Not installed.")
         elif game and not any(game.lower() in g["name"].lower() for g in steam_games(steam)):
             msg = install_steam(steam, game, store_id)
-            if shut_down:
+            if shut_down and "started" in msg:
                 _watch(steam, speak)
                 msg += " I'll shut the PC down when it finishes."
             if player:
@@ -558,4 +595,5 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
 
 
 if __name__ == "__main__" and "--scheduled" in sys.argv:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     print(f"[Games] scheduled run at {datetime.now():%H:%M}: {game_updater({'action': 'update', 'platform': 'both'})}")

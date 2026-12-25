@@ -327,11 +327,19 @@ def never_hit(name: str, args: dict | None = None) -> str:
         return "installing anything"
     if name in _ACTING and (_req.get("install") or INSTALL.search(_strings(a))):
         return "installing anything"
-    g = group_of(name, a)
-    it = item_of(name, a, g)
-    if it and mode(it) == "never":
-        return ITEM_TITLE.get(it, it)
+    for it in [item_of(name, a, group_of(name, a)), *_own_items(name, act)]:
+        if it and mode(it) == "never":
+            return ITEM_TITLE.get(it, it)
     return ""
+
+
+def _own_items(name: str, act: str) -> list:
+    if name == "send_to_phone":
+        return ["files"] if act in ("file", "files") else []
+    out = [_TOOL_ITEM.get(name)] if _TOOLS.get(name) in GROUPS else []
+    if name == "file_controller" and act in ("delete", "remove", "recycle"):
+        out.append("delete")
+    return out
 
 
 def _gate(name: str, args: dict | None) -> str:

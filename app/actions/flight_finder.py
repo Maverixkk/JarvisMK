@@ -124,7 +124,8 @@ def _report(flights: list, origin: str, dest: str, day: str, back: str | None, u
 
 
 def _save_report(text: str, origin: str, dest: str) -> Path:
-    desk = Path.home() / "Desktop"
+    from actions.winutil import folder
+    desk = folder("desktop")
     desk.mkdir(parents=True, exist_ok=True)
     out = desk / re.sub(r"\s+", "_", f"flights_{origin}_{dest}_{datetime.now():%Y%m%d_%H%M%S}.txt")
     out.write_text(text, encoding="utf-8")

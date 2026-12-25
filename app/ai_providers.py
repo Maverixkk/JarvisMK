@@ -168,7 +168,7 @@ def _discover(p: str, kind: str, http) -> str | None:
 
 
 def _version_key(s: str):
-    return [int(x) if x.isdigit() else x for x in re.findall(r"\d+|[a-z]+", s.lower())]
+    return [(1, int(x), "") if x.isdigit() else (0, 0, x) for x in re.findall(r"\d+|[a-z]+", s.lower())]
 
 
 def _text_of(content) -> str:

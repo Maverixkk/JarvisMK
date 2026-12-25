@@ -63,7 +63,7 @@ def confirm():
         if _timer[0]:
             _timer[0].cancel()
             _timer[0] = None
-    if not p or not p.get("shortcut"):
+    if not p or not p.get("shortcut") or p.get("turned_down"):
         return
     if p.get("taught") and p["chosen"] == p["tried"][0]:
         return
@@ -131,6 +131,7 @@ def retry() -> str | None:
                 _timer[0].cancel()
             return None
         nxt = alts.pop(0)
+        p["turned_down"] = True
     try:
         said = redo(nxt)
     except Exception as e:
@@ -140,7 +141,8 @@ def retry() -> str | None:
         return said
     with _lock:
         p["chosen"], p["at"] = nxt, time.time()
-        p["tried"].append(nxt)
+        p.setdefault("tried", []).append(nxt)
+        p.pop("turned_down", None)
         _arm()
     print(f"[FollowUp] turned down — now {nxt!r}")
     return said or f"Put on {nxt} instead."

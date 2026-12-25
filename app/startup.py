@@ -16,6 +16,13 @@ def _cfg() -> dict:
         return {}
 
 
+def _cfg_or_none() -> dict | None:
+    try:
+        return json.loads(CFG.read_text(encoding="utf-8")) if CFG.exists() else {}
+    except Exception:
+        return None
+
+
 def start_with_windows() -> bool:
     return bool(_cfg().get("start_with_windows", True))
 
@@ -40,6 +47,34 @@ def _q(s) -> str:
     return "'" + str(s).replace("'", "''") + "'"
 
 
+def _make_direct(folder: str, pyw: Path, main: Path) -> bool:
+    try:
+        import pythoncom
+        from win32com.shell import shell
+        pythoncom.CoInitialize()
+        lnk = str(Path(folder) / "Jarvis.lnk")
+        link = pythoncom.CoCreateInstance(shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER,
+                                          shell.IID_IShellLink)
+        pf = link.QueryInterface(pythoncom.IID_IPersistFile)
+        ico, _, num = _icon().rpartition(",")
+        want = (str(pyw), f'"{main}"', str(BASE_DIR), (ico, int(num)) if ico else (_icon(), 0))
+        if os.path.exists(lnk):
+            pf.Load(lnk, 2)
+            if (link.GetPath(shell.SLGP_RAWPATH)[0], link.GetArguments(), link.GetWorkingDirectory(),
+                    link.GetIconLocation()) == want:
+                return True
+        link.SetPath(want[0])
+        link.SetArguments(want[1])
+        link.SetWorkingDirectory(want[2])
+        link.SetIconLocation(*want[3])
+        link.SetDescription("J.A.R.V.I.S.")
+        pf.Save(lnk, 0)
+        return os.path.exists(lnk)
+    except Exception as e:
+        print(f"[JARVIS] shortcuts (direct): {str(e)[:200]}", file=sys.stderr)
+        return False
+
+
 def _make_shortcuts(folders: list[str]):
     pyw = BASE_DIR / ".venv" / "Scripts" / "pythonw.exe"
     if not pyw.exists():
@@ -52,6 +87,9 @@ def _make_shortcuts(folders: list[str]):
         except OSError:
             pass
     main = BASE_DIR / "main.py"
+    folders = [f for f in folders if not _make_direct(f, pyw, main)]
+    if not folders:
+        return
     ps = (
         "$ws = New-Object -ComObject WScript.Shell;"
         f"foreach ($d in @({','.join(_q(f) for f in folders)})) {{ $s = $ws.CreateShortcut((Join-Path $d 'Jarvis.lnk'));"
@@ -92,17 +130,29 @@ def _make_shortcuts(folders: list[str]):
 
 
 def set_start_with_windows(enabled: bool):
-    data = _cfg()
+    data = _cfg_or_none()
+    if data is None:
+        raise RuntimeError("the settings file can't be read right now")
+    was = bool(data.get("start_with_windows", True))
     data["start_with_windows"] = bool(enabled)
     CFG.write_text(json.dumps(data, indent=4), encoding="utf-8")
-    if enabled:
-        _make_shortcuts([str(STARTUP_DIR)])
-        _tag([str(STARTUP_DIR)])
-    else:
-        try:
-            (STARTUP_DIR / "Jarvis.lnk").unlink()
-        except FileNotFoundError:
-            pass
+    try:
+        if enabled:
+            _make_shortcuts([str(STARTUP_DIR)])
+            _tag([str(STARTUP_DIR)])
+            if not (STARTUP_DIR / "Jarvis.lnk").exists():
+                raise RuntimeError("Windows didn't let me add the shortcut that starts me")
+        else:
+            try:
+                (STARTUP_DIR / "Jarvis.lnk").unlink()
+            except FileNotFoundError:
+                pass
+    except Exception:
+        data = _cfg_or_none()
+        if data is not None:
+            data["start_with_windows"] = was
+            CFG.write_text(json.dumps(data, indent=4), encoding="utf-8")
+        raise
 
 
 def ensure_shortcuts():
@@ -112,7 +162,10 @@ def ensure_shortcuts():
             _shell_folder(0x02) or str(Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" /
                                        "Start Menu" / "Programs"),
         ]
-        if start_with_windows():
+        cfg = _cfg_or_none()
+        if cfg is None:
+            pass
+        elif cfg.get("start_with_windows", True):
             folders.append(str(STARTUP_DIR))
         else:
             try:

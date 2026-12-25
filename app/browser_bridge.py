@@ -645,7 +645,10 @@ def save_page(kind: str = "summary") -> str:
     title = brain._title(re.sub(r"\s+[-–|]\s+[^-–|]{2,40}$", "", r.get("title") or "Saved page"))[:90] or "Saved page"
     folder = v / ("Notes" if notes else "Saved Pages")
     folder.mkdir(parents=True, exist_ok=True)
-    f = folder / f"{title}.md"
+    f, n = folder / f"{title}.md", 2
+    while f.exists() and f"Source: {r.get('url', '')}\n" not in f.read_text(encoding="utf-8", errors="replace"):
+        f, n = folder / f"{title} ({n}).md", n + 1
+    title = f.stem
     when = time.strftime("%Y-%m-%d")
     f.write_text(f"# {title}\n\nType: [[{'Notes' if notes else 'Saved Pages'}]] · saved {when}\n"
                  f"Source: {r.get('url', '')}\n\n{body}\n", encoding="utf-8")
@@ -658,6 +661,22 @@ def save_page(kind: str = "summary") -> str:
 
 
 EVERY = {"price": 60 * 60, "change": 15 * 60, "live": 5 * 60, "text": 10 * 60, "number": 10 * 60}
+
+
+def _price_number(s: str) -> float | None:
+    s = re.sub(r"[^\d.,]", "", s or "").strip(".,")
+    last = max(s.rfind("."), s.rfind(","))
+    if last >= 0:
+        both = "." in s and "," in s
+        if both or s.count(s[last]) > 1 or (s[last] == "," and len(s) - last == 4):
+            whole = s if not both and (s.count(s[last]) > 1 or s[last] == ",") else s[:last]
+            s = re.sub(r"[.,]", "", whole) + ("" if whole is s else "." + s[last + 1:])
+        else:
+            s = s.replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
 
 
 def _plain_probe(url: str) -> dict:
@@ -674,10 +693,11 @@ def _plain_probe(url: str) -> dict:
     text = _h.unescape(re.sub(r"<[^>]+>", " ", body))
     text = "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines() if ln.strip())
     price = None
-    for pm in (re.search(r'"price"\s*:\s*"?(\d+(?:[.,]\d{1,2})?)', raw),
-               re.search(r'(?:product:price:amount|og:price:amount)["\'][^>]*content=["\'](\d+(?:\.\d{1,2})?)', raw)):
-        if pm:
-            price = {"price": float(pm.group(1).replace(",", ".")), "currency": ""}
+    for pm in (re.search(r'"price"\s*:\s*"?(\d[\d.,]*)', raw),
+               re.search(r'(?:product:price:amount|og:price:amount)["\'][^>]*content=["\'](\d[\d.,]*)', raw)):
+        p = _price_number(pm.group(1)) if pm else None
+        if p:
+            price = {"price": p, "currency": ""}
             break
     return {"title": _h.unescape(m.group(1).strip()) if m else url, "price": price, "text": text[:30000],
             "live": bool(re.search(r'"isLiveBroadcast"\s*:\s*true|"isLiveNow"\s*:\s*true', raw))}
@@ -822,14 +842,20 @@ def remove_watch(match: str = "") -> str:
     m = (match or "").lower().strip()
     with _wlock:
         ws = _load_watches()
-        keep = [w for w in ws if m and m not in (w["title"] + " " + w["url"]).lower()] if m != "all" else []
+        if not m and len(ws) > 1:
+            return "Which one should I stop watching? " + "; ".join(w["title"][:50] for w in ws[:6])
+        keep = [w for w in ws if m not in (w["title"] + " " + w["url"]).lower()] if m not in ("", "all") else []
         gone = len(ws) - len(keep)
         _save_watches(keep)
     return f"Stopped watching {gone} page(s)." if gone else f"I'm not watching anything matching '{match}'."
 
 
+def _waits(w: dict) -> bool:
+    return w["kind"] in ("price", "live") and w.get("via", "browser") == "browser" and not connected()
+
+
 def _check(w: dict) -> str | None:
-    if w["kind"] in ("price", "live") and w.get("via", "browser") == "browser" and not connected():
+    if _waits(w):
         return None
     try:
         r = _probe(w["url"], w["kind"], 60)
@@ -901,7 +927,8 @@ def _watch_loop():
             with _wlock:
                 ws = _load_watches()
             if ws:
-                due = [w for w in ws if time.time() - w.get("checked", 0) >= EVERY.get(w["kind"], 900)]
+                due = [w for w in ws if time.time() - w.get("checked", 0) >= EVERY.get(w["kind"], 900)
+                       and not _waits(w)]
                 for w in due[:4]:
                     try:
                         msg = _check(w)

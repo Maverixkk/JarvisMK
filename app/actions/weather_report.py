@@ -19,6 +19,28 @@ def _cfg() -> dict:
         return {}
 
 
+_STATES = {
+    "al": "alabama", "ak": "alaska", "az": "arizona", "ar": "arkansas", "ca": "california", "co": "colorado",
+    "ct": "connecticut", "de": "delaware", "dc": "district of columbia", "fl": "florida", "ga": "georgia",
+    "hi": "hawaii", "id": "idaho", "il": "illinois", "in": "indiana", "ia": "iowa", "ks": "kansas", "ky": "kentucky",
+    "la": "louisiana", "me": "maine", "md": "maryland", "ma": "massachusetts", "mi": "michigan", "mn": "minnesota",
+    "ms": "mississippi", "mo": "missouri", "mt": "montana", "ne": "nebraska", "nv": "nevada", "nh": "new hampshire",
+    "nj": "new jersey", "nm": "new mexico", "ny": "new york", "nc": "north carolina", "nd": "north dakota",
+    "oh": "ohio", "ok": "oklahoma", "or": "oregon", "pa": "pennsylvania", "ri": "rhode island", "sc": "south carolina",
+    "sd": "south dakota", "tn": "tennessee", "tx": "texas", "ut": "utah", "vt": "vermont", "va": "virginia",
+    "wa": "washington", "wv": "west virginia", "wi": "wisconsin", "wy": "wyoming", "ab": "alberta",
+    "bc": "british columbia", "mb": "manitoba", "nb": "new brunswick", "nl": "newfoundland and labrador",
+    "ns": "nova scotia", "on": "ontario", "pe": "prince edward island", "qc": "quebec", "sk": "saskatchewan"}
+_COUNTRIES = {"uk": "gb", "usa": "us", "u.s.": "us", "u.s.a.": "us"}
+
+
+def _is_home(asked: str, home: str) -> bool:
+    a, h = ([x.strip() for x in s.lower().split(",") if x.strip()] for s in (asked, home))
+    if not a or not h or a[0] != h[0]:
+        return False
+    return all(x in h or _STATES.get(x, x) in h or any(_STATES.get(y) == x for y in h) for x in a[1:])
+
+
 def _place(city: str):
     import requests
     cfg = _cfg()
@@ -26,14 +48,25 @@ def _place(city: str):
     hc = (cfg.get("home_city") or home.get("name") or "").lower()
     c = (city or "").strip()
     if (not c or c.lower() in ("here", "home", "my area", "outside", "today", "local") or
-            (hc and c.lower().split(",")[0] in hc)) and home.get("lat") is not None:
+            _is_home(c, hc)) and home.get("lat") is not None:
         return home["lat"], home["lon"], home.get("name") or cfg.get("home_city") or "home"
     name = c.split(",")[0].strip()
     want = c.split(",", 1)[1].strip().lower() if "," in c else ""
 
-    def fits(x):
-        return any(want in (x.get(k) or "").lower() or (len(want) == 2 and want.upper() == (x.get("admin1_code") or ""))
-                   for k in ("admin1", "country", "country_code"))
+    def matching(found):
+        words = [w.strip() for w in want.split(",") if w.strip()]
+        for w in words:
+            state = _STATES.get(w, w)
+            for test in (lambda x: (x.get("admin1") or "").lower() == state,
+                         lambda x: (x.get("country_code") or "").lower() == _COUNTRIES.get(w, w),
+                         lambda x: len(w) > 2 and any(w in (x.get(k) or "").lower() for k in ("admin1", "country"))):
+                hits = [x for x in found if test(x)]
+                if hits:
+                    found = hits
+                    break
+            else:
+                return []
+        return found
     alt = re.sub(r"^(st|ft|mt)\.?\s+", lambda m: {"st": "Saint ", "ft": "Fort ", "mt": "Mount "}[m.group(1).lower()],
                  name, flags=re.I)
     res, first = [], []
@@ -41,7 +74,7 @@ def _place(city: str):
         got = requests.get("https://geocoding-api.open-meteo.com/v1/search", timeout=6,
                            params={"name": n, "count": 10, "language": "en"}).json().get("results") or []
         first = first or got
-        res = [x for x in got if fits(x)] if want else got
+        res = matching(got) if want else got
         if res:
             break
     res = res or first

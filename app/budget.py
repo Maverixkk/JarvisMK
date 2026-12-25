@@ -18,7 +18,7 @@ CATALOG = [("claude-fable-5-2",           "Fable 5.2",  "fable",  8.00, 10.00, 1
            ("claude-opus-4-8",            "Opus 4.8",   "opus",   5.00,  6.25, 10.00, 0.50, 25.00, ""),
            ("claude-opus-4-7",            "Opus 4.7",   "opus",   5.00,  6.25, 10.00, 0.50, 25.00, ""),
            ("claude-opus-4-6",            "Opus 4.6",   "opus",   5.00,  6.25, 10.00, 0.50, 25.00, ""),
-           ("claude-opus-4-5-20251101",   "Opus 4.5",   "opus",   5.00,  6.25, 10.00, 0.50, 25.00, ""),
+           ("claude-opus-4-5-20251101",   "Opus 4.5",   "opus",   5.00,  6.25, 10.00, 0.50, 25.00, "retiring Jan 22"),
            ("claude-sonnet-5-5",          "Sonnet 5.5", "sonnet", 2.00,  2.50,  4.00, 0.10, 10.00, "best value"),
            ("claude-sonnet-5",            "Sonnet 5",   "sonnet", 2.00,  2.50,  4.00, 0.20, 10.00, ""),
            ("claude-sonnet-4-6",          "Sonnet 4.6", "sonnet", 3.00,  3.75,  6.00, 0.30, 15.00, ""),
@@ -31,7 +31,16 @@ OLDER_NOTE = ("Older doesn't mean cheaper: Haiku 4.5 costs 10x Haiku 5.5, and th
 
 MODELS = [(t, *next((c[0], c[1], *c[3:8]) for c in CATALOG if c[0] == mid)) for t, mid in
           (("dumb", "claude-haiku-5-5"), ("smart", "claude-sonnet-5-5"), ("genius", "claude-opus-5-5"))]
-OFFERED = [c for c in CATALOG if c[2] != "fable"]
+RETIRED = {"claude-sonnet-4-5-20250929": "2026-11-30",
+           "claude-opus-4-5-20251101": "2027-01-22"}
+
+
+def retired(model: str) -> bool:
+    day = RETIRED.get(model)
+    return bool(day) and time.strftime("%Y-%m-%d") >= day
+
+
+OFFERED = [c for c in CATALOG if c[2] != "fable" and not retired(c[0])]
 TIERS = [m[0] for m in MODELS]
 TIER_NAMES = {"dumb": "Dumb", "smart": "Smart", "genius": "Genius"}
 WEB_SEARCH = 0.01
@@ -149,7 +158,7 @@ def _code_on() -> bool:
 
 def exact_model() -> str:
     m = (_cfg().get("ai_model") or "").strip()
-    return "" if any(k in m.lower() for k in ("fable", "mythos")) else m
+    return "" if any(k in m.lower() for k in ("fable", "mythos")) or retired(m) else m
 
 
 def budget_on() -> bool:
@@ -225,7 +234,7 @@ def _row(model: str):
     if c:
         return (c[2], c[0], c[1], *c[3:8])
     fam = next((f for f in ("haiku", "sonnet", "opus", "fable") if f in m), "fable" if "mythos" in m else "sonnet")
-    best = next(m_ for m_ in MODELS if m_[0] == TIERS[FAMILIES.index(fam)])
+    best = next(m_ for m_ in MODELS if m_[0] == TIERS[min(FAMILIES.index(fam), len(TIERS) - 1)])
     return (fam, *best[1:])
 
 

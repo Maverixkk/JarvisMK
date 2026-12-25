@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -69,8 +70,12 @@ def _record_output(seconds: int) -> str | None:
                         input=True, input_device_index=dev["index"])
         frames = []
         try:
-            for _ in range(int(rate / chunk * seconds)):
-                frames.append(stream.read(chunk, exception_on_overflow=False))
+            until = time.time() + seconds + 1
+            while len(frames) < int(rate / chunk * seconds) and time.time() < until:
+                if stream.get_read_available() >= chunk:
+                    frames.append(stream.read(chunk, exception_on_overflow=False))
+                else:
+                    time.sleep(0.01)
         finally:
             stream.stop_stream()
             stream.close()

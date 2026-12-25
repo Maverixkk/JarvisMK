@@ -130,9 +130,7 @@ def _date_text(d: datetime.date) -> str:
 
 def _seconds(text: str) -> float:
     import timers
-    t = _digits(text or "")
-    secs, _lab = timers.parse_duration(f"timer for {t}")
-    return secs
+    return timers.seconds(text)
 
 
 _TIME_WORDS = r"(?:\d+(?:\.\d+)?|an?|half|quarter|of|and|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)"
@@ -225,7 +223,7 @@ def _alarm_when(text: str, wake: bool = False):
     if not t.startswith(("in ", "for in ", "at in ")) and not re.search(r"\b(?:am|pm)\b", t):
         mh = re.search(r"\b(\d{1,2})(?::\d{2})?\b", t)
         h = int(mh.group(1)) if mh else 0
-        if (wake and 1 <= h <= 11) or ("tomorrow" in t and 4 <= h <= 11):
+        if (wake and 1 <= h <= 11) or (re.search(r"tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day\b", t) and 4 <= h <= 11):
             t = _ampm(t, "am")
     if re.match(r"(?:for |at )?in ", t) or t.startswith("in "):
         ts = reminders.parse_when(re.sub(r"^(?:for |at )", "", t))
@@ -320,6 +318,9 @@ def alarm_cancel(which: str = "") -> str:
         pick = None
         if q:
             ts, hhmm = _alarm_when(q)
+            if hhmm and not re.search(r"\b[ap]\.?m\b|morning|afternoon|evening|night|noon", q) and \
+                    not any(x.get("time") == hhmm for x in items):
+                hhmm = f"{(int(hhmm[:2]) + 12) % 24:02d}{hhmm[2:]}"
             for x in sorted(items, key=lambda x: x.get("at", 0)):
                 if (hhmm and x.get("time") == hhmm) or (x.get("label") and x["label"].lower() in q) or \
                         (ts and abs(x.get("at", 0) - ts) < 60):
@@ -416,7 +417,7 @@ def alarm_snooze(minutes: float = 10) -> str:
         items = _read(ALARMS, [])
         items.append(snooze)
         _write(ALARMS, items)
-    return f"Snoozed for {int(minutes)} minutes, sir."
+    return f"Snoozed for {int(minutes)} minute{'' if int(minutes) == 1 else 's'}, sir."
 
 
 def _alarm_loop():
@@ -424,7 +425,7 @@ def _alarm_loop():
     while True:
         try:
             now = time.time()
-            fire = None
+            fire, late = None, []
             with _lock:
                 items = _read(ALARMS, [])
                 keep, changed = [], False
@@ -437,10 +438,15 @@ def _alarm_loop():
                             changed = True
                             if x.get("repeat") and x.get("time"):
                                 keep.append(dict(x, at=_next_for(x["time"], x["repeat"], now + 60)))
+                            elif missed and not x.get("snooze"):
+                                late.append(x)
                             continue
                     keep.append(x)
                 if changed:
                     _write(ALARMS, keep)
+            for x in late:
+                _say(f"You had an alarm for {_clock_text(datetime.datetime.fromtimestamp(x['at']))}"
+                     + (f" ({x['label']})" if x.get("label") else "") + ", sir, but the PC was off or asleep then.")
             if fire:
                 _ring_alarm(fire)
             if _ringing and now - _ringing["since"] > 10 * 60:
@@ -859,7 +865,7 @@ def calc(text: str):
         return None
     if isinstance(v, complex) or math.isnan(v) or math.isinf(v):
         return None
-    r = _num_fmt(v, money and abs(v - round(v, 2)) < 1e-9)
+    r = _num_fmt(v, money and (v == 0 or abs(v) >= 0.01))
     return _turn("calc", [f"That's {r}.", f"{r}.", f"It comes to {r}."])
 
 
@@ -1230,9 +1236,32 @@ def _forecast():
         "temperature_unit": "fahrenheit" if f else "celsius", "wind_speed_unit": "mph" if f else "kmh",
         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
         "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"}).json()
+    if not r.get("current") or not r.get("daily"):
+        raise RuntimeError(str(r.get("reason") or "no weather in the answer")[:120])
     data = {"r": r, "f": f, "name": home.get("name") or cfg.get("home_city") or "Home"}
     _WX_CACHE.update(at=time.time(), data=data)
     return data
+
+
+_HOME_SET = re.compile(r"\W*(?:(?:hey |ok )?jarvis\W+)?(?:please )?(?:(?:can|could) you )?(?:set|change|make|update) (?:my |the )?(?:home )?"
+                       r"(?:location|city|town|home ?town|weather location|weather city)(?: for the weather)? (?:to|as|is) (?P<c>.+?)"
+                       r"(?: please)?\W*", re.I)
+_HOME_TOLD = re.compile(r"\W*(?:(?:hey |ok )?jarvis\W+)?(?:i live in|my (?:home )?(?:city|town|location) is|i'?m (?:located|living) in) "
+                        r"(?!(?:an?|the|my|this|that|your)\b)(?P<c>.+?)\W*", re.I)
+
+
+def _home_voice(t: str, raw: str):
+    m = _HOME_SET.fullmatch(raw or t)
+    if not m:
+        m = _HOME_TOLD.fullmatch(raw or t)
+        import no_ai
+        if not m or not no_ai.on():
+            return None
+    if len(m.group("c").split()) > 6:
+        return None
+    import daily
+    s = daily.set_home(m.group("c"))
+    return _r(re.sub(r"^NOT SAVED: ", "", s), "weather_report", {"city": m.group("c")})
 
 
 def _weather_voice(t: str, raw: str):
@@ -1418,7 +1447,7 @@ def _dnd_voice(t: str, raw: str):
 
 
 _ORDER = (_alarm_voice, _timer_voice, _reminder_voice, _stopwatch_voice, _dates_voice, _convert_voice, _math_voice,
-          _list_voice, _random_voice, _weather_voice, _calendar_voice, _pc_voice, _dnd_voice)
+          _list_voice, _random_voice, _home_voice, _weather_voice, _calendar_voice, _pc_voice, _dnd_voice)
 
 
 def instant(t: str, raw: str = ""):

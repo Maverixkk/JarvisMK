@@ -5,7 +5,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-DESKTOP = Path.home() / "Desktop"
+from actions.winutil import folder
+
+DESKTOP = folder("desktop")
 BUILD_TRIES = 3
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -28,6 +30,14 @@ _EXPLAIN = ("explain", "what does", "describe", "analyze")
 def _ai(prompt: str) -> str:
     import claude_client as cc
     return cc.complete(prompt, model=cc.smart_model(), max_tokens=8000)
+
+
+def _whole_file(prompt: str, old: str) -> str:
+    import claude_client as cc
+    new = bare_code(cc.complete(prompt, model=cc.smart_model(), max_tokens=8000 if len(old) < 12000 else 20000, whole=True))
+    if not new:
+        raise RuntimeError("the AI sent nothing back, so the file is as it was")
+    return new
 
 
 def bare_code(reply: str) -> str:
@@ -55,9 +65,13 @@ def _load(file_path: str):
         return "", f"I couldn't read {p.name}: {e}"
 
 
-def _store(path: Path, text: str) -> str:
+def _store(path: Path, text: str, keep_old: bool = True) -> str:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        if keep_old:
+            from actions.file_controller import put_old_in_bin
+            if not put_old_in_bin(path):
+                return f"I couldn't keep a copy of the old {path.name}, so I left it as it was."
         path.write_text(text, encoding="utf-8")
         return f"Saved to {path}."
     except Exception as e:
@@ -162,8 +176,8 @@ def edit(file_path, change, player=None) -> str:
     if player:
         player.write_log("[Code] Editing...")
     try:
-        new = bare_code(_ai(f"Make this change to the code below: {change}\n\nReply with the whole updated file "
-                            f"only: no explanation and no ``` fences.\n\n{text}"))
+        new = _whole_file(f"Make this change to the code below: {change}\n\nReply with the whole updated file "
+                          f"only: no explanation and no ``` fences.\n\n{text}", text)
     except Exception as e:
         return f"I couldn't make the change: {e}"
     said = _store(Path(file_path).expanduser(), new)
@@ -225,7 +239,7 @@ def build(description, language, output_path, args, timeout, speak=None, player=
             code = bare_code(_ai(
                 f"This code is meant to: {description}\nIt went wrong with this output:\n{output[:2000]}\n\n"
                 f"Fix it. Reply with the whole fixed code only: no explanation and no ``` fences.\n\n{code}"))
-            _store(path, code)
+            _store(path, code, keep_old=False)
         except Exception as e:
             return tell(f"I couldn't fix it on try {n}: {e}")
     return tell(f"I couldn't get it working in {BUILD_TRIES} tries, sir. The last problem was: {output[:200]}") + \
@@ -243,11 +257,11 @@ def optimize(file_path, code, language, output_path, player=None) -> str:
         player.write_log("[Code] Tidying...")
     lang = language or "python"
     try:
-        new = bare_code(_ai(
+        new = _whole_file(
             f"Improve this {lang} code: make it faster where that's easy, easier to read (clear names, sensible "
             f"layout), up to date with current {lang} practice (error handling, type hints where they fit), and "
             "drop dead code and needless comments. It must do exactly what it did before. Reply with the code "
-            f"only: no explanation and no ``` fences.\n\n{code[:6000]}"))
+            f"only: no explanation and no ``` fences.\n\n{code}", code)
     except Exception as e:
         return f"I couldn't tidy it: {e}"
     where = Path(file_path).expanduser() if file_path else save_path(output_path, lang)
@@ -279,21 +293,23 @@ def screen_debug(description, file_path, player=None) -> str:
             print(f"[Code] {problem}")
             text = ""
     ask = description or "What error or problem is on the screen, and how is it fixed?"
-    extra = f"\n\nThe file it's about:\n```\n{text[:4000]}\n```" if text else ""
+    all_of_it = 0 < len(text) <= 12000
+    extra = f"\n\nThe file it's about:\n```\n{text[:12000]}\n```" if text else ""
     try:
         import claude_client as cc
         answer = cc.complete([cc.image_block(png, "image/png"), {"type": "text", "text": (
             f"This is a screenshot of someone's screen while they code. Their question: {ask}{extra}\n\n"
             "Find any error or problem on it (quote error messages exactly), say in plain words what causes it, "
-            "and give a concrete fix. If code is visible, show it corrected in one ``` block.")}],
-            model=cc.smart_model(), max_tokens=4000).strip()
+            "and give a concrete fix. " + ("If the file needs changing, give the whole fixed file, every line of it, in "
+                                           "one ``` block that starts with ```whole-file." if all_of_it else
+                                           "If code is visible, show it corrected in one ``` block."))}],
+            model=cc.smart_model(), max_tokens=8000 if all_of_it else 4000, whole=all_of_it).strip()
     except Exception as e:
         return f"I couldn't work out what's on the screen: {e}"
-    if file_path and text:
-        fixed = re.search(r"```[\w+-]*\n(.*?)```", answer, re.DOTALL)
-        if fixed:
-            _store(Path(file_path).expanduser(), fixed.group(1).strip())
-            answer += f"\n\nI saved the fixed code to {file_path}."
+    if file_path and all_of_it:
+        fixed = re.search(r"```whole-file[^\n]*\n(.*?)```", answer, re.DOTALL)
+        if fixed and fixed.group(1).strip():
+            answer += "\n\n" + _store(Path(file_path).expanduser(), fixed.group(1).strip())
     return answer
 
 

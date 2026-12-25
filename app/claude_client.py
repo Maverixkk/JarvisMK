@@ -256,7 +256,7 @@ def image_block(data: bytes | str, mime: str = "image/png") -> dict:
 
 
 def complete(content, system: str | None = None, model: str | None = None,
-             max_tokens: int = 2048, temperature: float | None = None) -> str:
+             max_tokens: int = 2048, temperature: float | None = None, whole: bool = False) -> str:
     kwargs = dict(
         model=model or fast_model(),
         max_tokens=max_tokens,
@@ -265,6 +265,8 @@ def complete(content, system: str | None = None, model: str | None = None,
     if system:
         kwargs["system"] = system
     resp = anthropic_client().messages.create(**kwargs, extra_body=least_thinking(kwargs["model"]))
+    if whole and getattr(resp, "stop_reason", "") == "max_tokens":
+        raise RuntimeError("the answer was too long and got cut off")
     return _answer(resp, kwargs["model"], max_tokens)
 
 

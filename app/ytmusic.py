@@ -843,9 +843,13 @@ class Browser:
             import quick_tools
             b = (browsers.LAST[0] or browsers.preferred() or "").lower().replace(" ", "")
             app = {"operagx": "opera", "edge": "msedge"}.get(b, b) or "chrome"
+            r = quick_tools.app_volume(app=app, action="get") if what == "get_volume" else \
+                quick_tools.app_volume(app=app, action="set", level=int(value))
+            m = re.search(r" at (\d+)%", r)
             if what == "get_volume":
-                return None
-            quick_tools.app_volume(app=app, action="set", level=int(value))
+                return m.group(1) if m else None
+            if not m:
+                raise RuntimeError(r.rstrip("."))
             return None
         raise RuntimeError("unsupported")
 
@@ -1250,16 +1254,18 @@ def sign_in(headers_raw: str) -> str:
     raw = _from_curl((headers_raw or "").strip())
     if "cookie" not in raw.lower():
         return "That doesn't have the cookie line in it. Copy all the request headers again."
+    new = AUTH.with_name("ytmusic_auth_new.json")
     try:
         _ensure_lib()
         import ytmusicapi
         AUTH.parent.mkdir(exist_ok=True)
-        ytmusicapi.setup(filepath=str(AUTH), headers_raw=raw)
+        ytmusicapi.setup(filepath=str(new), headers_raw=raw)
+        n = len(ytmusicapi.YTMusic(str(new)).get_library_playlists(limit=5) or [])
+        new.replace(AUTH)
         _api_cache.pop("signed", None)
-        n = len(_api(True).get_library_playlists(limit=5) or [])
     except Exception as e:
         try:
-            AUTH.unlink()
+            new.unlink()
         except Exception:
             pass
         return f"That didn't work ({str(e)[:120]}). Copy the headers again from a fresh 'browse' request."

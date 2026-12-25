@@ -23,12 +23,31 @@ def log(*a):
 
 
 def set_cfg(**kw):
-    try:
-        data = json.loads(CFG.read_text(encoding="utf-8"))
-    except Exception:
-        data = {}
+    data = {}
+    for i in range(10):
+        try:
+            data = json.loads(CFG.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                break
+        except FileNotFoundError:
+            data = {}
+            break
+        except Exception as e:
+            log("settings can't be read:", type(e).__name__)
+        data = None
+        time.sleep(0.3)
+    if data is None:
+        log("settings left alone")
+        return
     data.update(kw)
-    CFG.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    tmp = CFG.with_name(f"{CFG.name}.{os.getpid()}.tmp")
+    try:
+        CFG.parent.mkdir(exist_ok=True)
+        tmp.write_text(json.dumps(data, indent=4), encoding="utf-8")
+        os.replace(tmp, CFG)
+    except OSError as e:
+        log("settings not saved:", e)
+        tmp.unlink(missing_ok=True)
 
 
 def run(args, timeout=1800):

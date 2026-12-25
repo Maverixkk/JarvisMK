@@ -57,6 +57,13 @@ def _run(cmd: list, timeout: int, **kw):
     return subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=_HIDDEN, **kw)
 
 
+def _ffmpeg(args: list, out: Path, timeout: int):
+    done = _run(["ffmpeg", *args, str(out), "-y"], timeout)
+    if done.returncode != 0 or not out.exists() or out.stat().st_size == 0:
+        why = (done.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        raise RuntimeError(why[-1][:200] if why else "ffmpeg made nothing")
+
+
 def _have_ffmpeg() -> bool:
     try:
         _run(["ffmpeg", "-version"], 3)
@@ -319,7 +326,8 @@ def table(path: Path, kind: str, action: str, params: dict) -> str:
             elif how == "lt":
                 rows = df[df[col] < float(value)]
             else:
-                rows = df[df[col] == value]
+                same = df[col].astype(str).str.strip().str.lower() == str(value).strip().lower()
+                rows = df[(df[col] == value) | same]
             out = next_to(path, "filtered", ".csv")
             rows.to_csv(out, index=False)
             return f"{len(rows)} rows match. Saved as {out.name}."
@@ -480,36 +488,35 @@ def video(path: Path, action: str, params: dict) -> str:
     try:
         if action == "extract_audio":
             out = next_to(path, "audio", ".mp3")
-            _run(["ffmpeg", "-i", src, "-q:a", "0", "-map", "a", str(out), "-y"], 300)
+            _ffmpeg(["-i", src, "-q:a", "0", "-map", "a"], out, 300)
             return f"Pulled out the sound. Saved as {out.name}."
         if action == "trim":
             out = next_to(path, "trim")
-            cmd = ["ffmpeg", "-i", src, "-ss", str(params.get("start", "00:00:00"))]
+            cmd = ["-i", src, "-ss", str(params.get("start", "00:00:00"))]
             if params.get("end"):
                 cmd += ["-to", str(params["end"])]
-            _run(cmd + ["-c", "copy", str(out), "-y"], 600)
+            _ffmpeg(cmd + ["-c", "copy"], out, 600)
             return f"Trimmed it. Saved as {out.name}."
         if action == "extract_frame":
             when = str(params.get("timestamp", "00:00:01"))
             out = next_to(path, f"frame_{when.replace(':', '')}", ".jpg")
-            _run(["ffmpeg", "-i", src, "-ss", when, "-vframes", "1", str(out), "-y"], 30)
+            _ffmpeg(["-i", src, "-ss", when, "-vframes", "1"], out, 30)
             return f"Saved the frame at {when} as {out.name}."
         if action == "compress":
             crf = int(params.get("quality", 28))
             out = next_to(path, f"compressed_crf{crf}", ".mp4")
-            _run(["ffmpeg", "-i", src, "-c:v", "libx264", "-crf", str(crf), "-preset", "medium", "-c:a", "copy",
-                  str(out), "-y"], 1800)
+            _ffmpeg(["-i", src, "-c:v", "libx264", "-crf", str(crf), "-preset", "medium", "-c:a", "copy"], out, 1800)
             return f"Made it smaller: {size_of(path)} to {size_of(out)}. Saved as {out.name}."
         if action == "convert":
             fmt = str(params.get("format", "mp4")).lstrip(".")
             out = next_to(path, "converted", f".{fmt}")
-            _run(["ffmpeg", "-i", src, str(out), "-y"], 1800)
+            _ffmpeg(["-i", src], out, 1800)
             return f"Converted it to {fmt.upper()}. Saved as {out.name}."
         if action == "transcribe":
             fd, tmp = tempfile.mkstemp(suffix=".mp3")
             os.close(fd)
             try:
-                _run(["ffmpeg", "-i", src, "-q:a", "0", "-map", "a", tmp, "-y"], 300)
+                _ffmpeg(["-i", src, "-q:a", "0", "-map", "a"], Path(tmp), 300)
                 if not params.get("save", True):
                     return audio(Path(tmp), "transcribe", dict(params, save=False))
                 return _video_transcript(path, Path(tmp))
@@ -554,7 +561,9 @@ def archive(path: Path, action: str, params: dict) -> str:
         more = f"\n... and {len(names) - 30} more" if len(names) > 30 else ""
         return f"{len(names)} file{'s' if len(names) != 1 else ''} inside:\n" + "\n".join(names[:30]) + more
     if action == "extract":
-        dest = Path(params.get("destination") or path.parent / path.stem)
+        dest, n = Path(params.get("destination") or path.parent / path.stem), 2
+        while not params.get("destination") and dest.exists() and (dest.is_file() or any(dest.iterdir())):
+            dest, n = path.parent / f"{path.stem} ({n})", n + 1
         dest.mkdir(parents=True, exist_ok=True)
         try:
             if path.suffix.lower() in (".tar", ".gz", ".bz2", ".xz"):
